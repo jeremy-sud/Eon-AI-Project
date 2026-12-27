@@ -263,6 +263,38 @@ except Exception as e:
 def serve_index():
     return send_from_directory(os.path.join(_current_dir, 'static'), 'index.html')
 
+@app.route('/dashboard', methods=['GET'])
+def serve_dashboard():
+    return send_from_directory(os.path.join(_current_dir, 'static'), 'dashboard.html')
+
+@app.route('/favicon.ico', methods=['GET'])
+def serve_favicon_ico():
+    return send_from_directory(
+        os.path.join(_current_dir, 'static'),
+        'favicon.ico',
+        mimetype='image/x-icon'
+    )
+
+@app.route('/favicon.svg', methods=['GET'])
+def serve_favicon_svg():
+    return send_from_directory(
+        os.path.join(_current_dir, 'static'),
+        'favicon.svg',
+        mimetype='image/svg+xml'
+    )
+
+@app.route('/eon-paper.pdf', methods=['GET'])
+def serve_paper_pdf():
+    return send_from_directory(os.path.join(_current_dir, 'static'), 'eon-paper.pdf')
+
+@app.route('/css/<path:filename>', methods=['GET'])
+def serve_css_assets(filename):
+    return send_from_directory(os.path.join(_current_dir, 'static', 'css'), filename)
+
+@app.route('/js/<path:filename>', methods=['GET'])
+def serve_js_assets(filename):
+    return send_from_directory(os.path.join(_current_dir, 'static', 'js'), filename)
+
 @app.route('/health', methods=['GET'])
 def health_check():
     """Endpoint de health check para Docker."""

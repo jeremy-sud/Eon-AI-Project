@@ -337,13 +337,30 @@ class EgregorVisualizer {
 
   _startPolling() {
     this._fetchStyle();  // Primera llamada inmediata
-    this._pollTimer = setInterval(() => this._fetchStyle(), this.pollInterval);
+    this._pollTimer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      if (typeof window !== 'undefined' && window.EonApi && !window.EonApi.isOnline()) return;
+      this._fetchStyle();
+    }, this.pollInterval);
   }
 
   async _fetchStyle() {
     try {
-      const resp = await fetch(this.apiUrl);
+      if (typeof window !== 'undefined' && window.EonApi) {
+        const res = await window.EonApi.request(this.apiUrl, {
+          method: 'GET',
+          skipWhenOffline: true,
+        });
+        if (res.ok && res.data) {
+          this.setStyle(res.data);
+        }
+        return;
+      }
+
+      const resp = await fetch(this.apiUrl, { headers: { Accept: 'application/json' } });
       if (!resp.ok) return;
+      const contentType = (resp.headers.get('content-type') || '').toLowerCase();
+      if (!contentType.includes('application/json')) return;
       const data = await resp.json();
       this.setStyle(data);
     } catch (_e) {

@@ -3,23 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Eón - Emerging Intelligence</title>
+    <meta name="theme-color" content="#0a0e1a" />
+    <meta
+      name="description"
+      content="Eón AI v2.4.1 — Plataforma de Inteligencia Emergente y Optimización Neuromórfica basada en Echo State Networks (ESN) por SenseLab."
+    />
+    <title>Eón AI — Emerging Intelligence · SenseLab</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" sizes="any" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@300;400;500&family=Orbitron:wght@400;700;900&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@300;400;500;600&family=Orbitron:wght@400;700;900&display=swap"
       rel="stylesheet"
     />
-    <!-- Load FontAwesome for icons -->
     <link
       rel="stylesheet"
       href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"
+      crossorigin="anonymous"
+      referrerpolicy="no-referrer"
     />
     <link rel="stylesheet" href="css/style.css" />
   </head>
   <body>
     <!-- Aurora Background Blobs -->
-    <div class="aurora-container">
+    <div class="aurora-container" aria-hidden="true">
       <div class="aurora-blob aurora-1 animate-aurora-1"></div>
       <div class="aurora-blob aurora-2 animate-aurora-2"></div>
       <div class="aurora-blob aurora-3 animate-aurora-3"></div>
@@ -29,142 +37,253 @@
 
     <!-- Mobile Header -->
     <header class="mobile-header">
-      <button id="mobileMenuBtn" class="mobile-menu-btn" title="Menú">
+      <button
+        type="button"
+        id="mobileMenuBtn"
+        class="mobile-menu-btn"
+        title="Menú"
+        aria-label="Abrir menú de navegación"
+      >
         <i class="fa-solid fa-bars"></i>
       </button>
       <div class="mobile-logo">
         <i class="fa-solid fa-circle-nodes text-accent"></i>
-        <span>Eón</span>
+        <span>Eón AI</span>
       </div>
-      <div class="mobile-profile-btn" id="mobileProfileBtn" title="Senselab ID">
+      <button
+        type="button"
+        class="mobile-profile-btn"
+        id="mobileProfileBtn"
+        title="Senselab ID"
+        aria-label="Perfil Senselab ID"
+      >
         <i class="fa-regular fa-user"></i>
-      </div>
+      </button>
     </header>
 
     <!-- Sidebar Backdrop for Mobile -->
     <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
 
     <!-- Sidebar Navigation -->
-    <nav class="sidebar">
+    <nav class="sidebar" aria-label="Navegación principal">
       <div class="logo">
         <div class="logo-text">
           <i class="fa-solid fa-circle-nodes text-accent"></i>
-          <span>Eón<span class="logo-by">by Sense<span>lab</span><span class="logo-dot">.</span></span></span>
+          <span>
+            Eón<span class="logo-by">by Sense<span>lab</span><span class="logo-dot">.</span></span>
+          </span>
         </div>
-        <button id="sidebarCloseBtn" class="sidebar-close-btn" title="Cerrar Menú">
+        <button
+          type="button"
+          id="sidebarCloseBtn"
+          class="sidebar-close-btn"
+          title="Cerrar Menú"
+          aria-label="Cerrar menú lateral"
+        >
           <i class="fa-solid fa-xmark"></i>
         </button>
       </div>
 
-      <div class="nav-item active" data-view="chat">
-        <i class="fa-regular fa-message"></i>
-        Chat
-      </div>
-
-      <div class="nav-item" data-view="profile" id="nav-profile">
-        <i class="fa-regular fa-user"></i>
-        Senselab ID
-      </div>
-
-      <div class="nav-item" data-view="dream">
-        <i class="fa-solid fa-brain"></i>
-        Eón Dream
-      </div>
-
-      <div class="nav-item" data-view="status">
-        <i class="fa-solid fa-server"></i>
-        Estado & Config
-      </div>
-
-      <div class="nav-item" data-view="ecosystem">
-        <i class="fa-solid fa-network-wired"></i>
-        Ecosistema
-      </div>
-
-      <div class="nav-item" data-view="genesis">
-        <i class="fa-solid fa-timeline"></i>
-        Génesis & Comp.
-      </div>
-
-      <div class="nav-item" data-view="help">
-        <i class="fa-regular fa-circle-question"></i>
-        Ayuda & Info
-      </div>
-
-      <a href="https://github.com/jeremy-sud/Eon-AI-Project" target="_blank" class="nav-item-link">
-        <i class="fa-brands fa-github"></i>
-        Código Abierto
-      </a>
-
-      <!-- User Profile Card in Sidebar -->
-      <div id="sidebarUserCard" class="user-card-sidebar" style="display: none;">
-        <div class="user-card-avatar">
-          <i class="fa-solid fa-user-astronaut"></i>
-        </div>
-        <div class="user-card-info">
-          <div class="user-card-name" id="sidebarUserName">Invitado</div>
-          <div class="user-card-plan" id="sidebarUserPlan">Plan Libre</div>
-        </div>
-        <button id="sidebarLogoutBtn" class="logout-icon-btn" title="Cerrar Sesión">
-          <i class="fa-solid fa-right-from-bracket"></i>
+      <div class="nav-list">
+        <button type="button" class="nav-item active" data-view="chat">
+          <i class="fa-regular fa-message"></i>
+          <span>Chat</span>
         </button>
+
+        <button type="button" class="nav-item" data-view="profile" id="nav-profile">
+          <i class="fa-regular fa-user"></i>
+          <span>Senselab ID</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="dream">
+          <i class="fa-solid fa-brain"></i>
+          <span>Eón Dream</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="status">
+          <i class="fa-solid fa-server"></i>
+          <span>Estado &amp; Config</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="ecosystem">
+          <i class="fa-solid fa-network-wired"></i>
+          <span>Ecosistema</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="genesis">
+          <i class="fa-solid fa-timeline"></i>
+          <span>Génesis &amp; Comp.</span>
+        </button>
+
+        <button type="button" class="nav-item" data-view="help">
+          <i class="fa-regular fa-circle-question"></i>
+          <span>Ayuda &amp; Info</span>
+        </button>
+
+        <a href="/dashboard" class="nav-item-link">
+          <i class="fa-solid fa-diagram-project"></i>
+          <span>Dashboard v2.0</span>
+        </a>
+
+        <a
+          href="https://github.com/jeremy-sud/Eon-AI-Project"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="nav-item-link"
+        >
+          <i class="fa-brands fa-github"></i>
+          <span>Código Abierto</span>
+        </a>
       </div>
 
-      <!-- Connection Status -->
-      <div class="connection-status" id="connectionStatus">
-        <div class="conn-dot" id="connDot"></div>
-        <span id="connLabel">Conectando...</span>
-      </div>
+      <div class="sidebar-bottom">
+        <!-- Guest CTA Card (shown when not authenticated) -->
+        <button type="button" id="sidebarGuestCard" class="guest-card-sidebar">
+          <div class="user-card-avatar">
+            <i class="fa-solid fa-shield-halved"></i>
+          </div>
+          <div class="user-card-info">
+            <div class="user-card-name">Senselab ID</div>
+            <div class="user-card-plan">Iniciar sesión SSO</div>
+          </div>
+          <i class="fa-solid fa-chevron-right guest-card-arrow"></i>
+        </button>
 
-      <div class="sidebar-footer">v0.3.0 · Phase 3 · <span style="color:var(--color-sense-400);">Senselab</span></div>
+        <!-- Authenticated User Card in Sidebar -->
+        <div id="sidebarUserCard" class="user-card-sidebar" style="display: none">
+          <div class="user-card-avatar">
+            <i class="fa-solid fa-user-astronaut"></i>
+          </div>
+          <div class="user-card-info">
+            <div class="user-card-name" id="sidebarUserName">Usuario</div>
+            <div class="user-card-plan" id="sidebarUserPlan">Business 2.0 (Gratis)</div>
+          </div>
+          <button
+            type="button"
+            id="sidebarLogoutBtn"
+            class="logout-icon-btn"
+            title="Cerrar Sesión"
+            aria-label="Cerrar Sesión"
+          >
+            <i class="fa-solid fa-right-from-bracket"></i>
+          </button>
+        </div>
+
+        <!-- Connection Status -->
+        <div class="connection-status" id="connectionStatus">
+          <div class="conn-dot connecting" id="connDot"></div>
+          <span id="connLabel" class="conn-label">Conectando...</span>
+          <button
+            type="button"
+            id="reconnectBtn"
+            class="conn-retry-btn"
+            title="Verificar conexión con el servidor remoto"
+            aria-label="Reintentar conexión con la nube"
+          >
+            <i class="fa-solid fa-rotate"></i>
+          </button>
+        </div>
+
+        <div class="sidebar-footer">
+          v2.4.1 · Phase 8 · <span class="text-accent">Senselab</span>
+        </div>
+      </div>
     </nav>
 
     <!-- Main Content Area -->
     <main class="main-content">
+      <!-- Non-blocking Cloud Offline / Edge Mode Banner -->
+      <div id="cloudOfflineBanner" class="cloud-offline-banner" style="display: none" role="status">
+        <div class="cloud-offline-info">
+          <i class="fa-solid fa-microchip"></i>
+          <span id="cloudOfflineDetail">
+            Servidor remoto no disponible. Operando con el núcleo local AeonJS en tu navegador.
+          </span>
+        </div>
+        <div class="cloud-offline-actions">
+          <button type="button" id="bannerRetryBtn" class="banner-retry-btn">
+            <i class="fa-solid fa-rotate"></i> Reintentar nube
+          </button>
+          <button
+            type="button"
+            id="bannerDismissBtn"
+            class="banner-dismiss-btn"
+            title="Ocultar aviso"
+            aria-label="Ocultar aviso"
+          >
+            <i class="fa-solid fa-xmark"></i>
+          </button>
+        </div>
+      </div>
+
       <!-- View: Chat -->
       <div id="chatView">
         <!-- Chat disclaimer -->
         <div class="chat-disclaimer">
           <i class="fa-solid fa-triangle-exclamation"></i>
-          <span>Actualmente el chat con TinyLM solo es una función vagamente funcional ya que Eón AI realmente nació para vivir en IoT, microcontroladores, y no en un chat para responder preguntas o conversar. <a href="/eon-paper.pdf" target="_blank">Leer más sobre su diseño y filosofía científica.</a></span>
+          <span>
+            El chat con TinyLM es experimental: Eón AI nació para ejecutarse en microcontroladores, IoT y Edge Computing con 1.3 KB de RAM.
+            <a href="/eon-paper.pdf" target="_blank" rel="noopener noreferrer">
+              Leer el paper científico y diseño matemático.
+            </a>
+          </span>
         </div>
 
         <!-- Scroll to bottom button -->
-        <button id="scrollToBottomBtn" class="scroll-to-bottom-btn" style="display:none;" title="Ir al final">
+        <button
+          type="button"
+          id="scrollToBottomBtn"
+          class="scroll-to-bottom-btn"
+          style="display: none"
+          title="Ir al final"
+          aria-label="Desplazar al último mensaje"
+        >
           <i class="fa-solid fa-chevron-down"></i>
         </button>
 
-        <div class="chat-container" id="chatContainer">
-          <!-- Messages will appear here -->
-        </div>
+        <div class="chat-container" id="chatContainer"></div>
 
         <!-- Typing indicator -->
-        <div class="typing-indicator" id="typingIndicator" style="display:none;">
+        <div class="typing-indicator" id="typingIndicator" style="display: none">
           <div class="typing-bubble">
             <span class="typing-dot"></span>
             <span class="typing-dot"></span>
             <span class="typing-dot"></span>
           </div>
-          <span class="typing-label">Eón está pensando...</span>
+          <span class="typing-label">Eón está procesando...</span>
         </div>
 
         <div class="input-area">
-          <button class="action-btn" id="uploadBtn" title="Subir Archivo">
+          <button
+            type="button"
+            class="action-btn"
+            id="uploadBtn"
+            title="Subir archivo (.txt, .md, .py, .js, .json, .csv)"
+            aria-label="Subir archivo"
+          >
             <i class="fa-solid fa-paperclip"></i>
           </button>
-          <button class="action-btn" id="imageBtn" title="Generar Imagen">
+          <button
+            type="button"
+            class="action-btn"
+            id="imageBtn"
+            title="Generar Arte Neuronal"
+            aria-label="Generar arte neuronal"
+          >
             <i class="fa-regular fa-image"></i>
           </button>
 
           <div class="input-wrapper">
             <textarea
               id="chatInput"
-              placeholder="Escribe un mensaje a Eón..."
+              rows="1"
+              placeholder="Escribe un mensaje, cálculo (48*12), secuencia (4,8,16,32) o describe arte neuronal..."
               maxlength="2000"
+              aria-label="Mensaje para Eón AI"
             ></textarea>
           </div>
 
-          <button class="send-btn" id="sendBtn">
+          <button type="button" class="send-btn" id="sendBtn" aria-label="Enviar mensaje">
             <i class="fa-solid fa-paper-plane"></i>
           </button>
         </div>
@@ -179,692 +298,853 @@
 
         <div class="dream-overlay">
           <h3>Visualización Neuronal</h3>
-          <p>Monitor de actividad del reservorio en tiempo real.</p>
+          <p>Monitor en tiempo real del reservorio ESN de 100 neuronas.</p>
+          <div class="dream-telemetry" id="dreamTelemetry">
+            ρ=0.95 · α=0.25 · Inicializando...
+          </div>
         </div>
 
         <div class="dream-controls">
-          <button class="dream-btn active" id="btnGrid" data-mode="grid">
+          <button type="button" class="dream-btn active" id="btnGrid" data-mode="grid">
             Grid
           </button>
-          <button class="dream-btn" id="btnPath" data-mode="path">Path</button>
-          <button class="dream-btn" id="btnPulse">Pulse: ON</button>
+          <button type="button" class="dream-btn" id="btnPath" data-mode="path">
+            Path
+          </button>
+          <button type="button" class="dream-btn active" id="btnPulse">
+            Pulse: ON
+          </button>
         </div>
       </div>
 
-        <!-- View: Status & Config -->
-        <div id="statusView" style="display: none;">
-            
-            <div class="panel">
-                <div class="panel-header">
-                    <span>ESTADO DEL SISTEMA</span>
-                    <i class="fa-solid fa-circle-check text-success"></i>
-                </div>
-                
-                <div class="stat-grid">
-                    <div class="stat-card">
-                        <div class="stat-label">Identificador Único</div>
-                        <div class="stat-value text-accent" id="statusName">...</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label">Edad (Tiempo Real)</div>
-                        <div class="stat-value highlight" id="statusAge">...</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label">Uso de Memoria</div>
-                        <div class="stat-value" id="statusMemory">...</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label">Muestras Aprendidas</div>
-                        <div class="stat-value" id="statusSamples">0</div>
-                    </div>
-                </div>
+      <!-- View: Status & Config -->
+      <div id="statusView" style="display: none">
+        <div class="panel">
+          <div class="panel-header">
+            <div class="panel-header-title">
+              <span>ESTADO DEL SISTEMA</span>
+              <span id="systemModeBadge" class="mode-pill edge">Edge Local (AeonJS)</span>
             </div>
+            <i id="systemStatusIcon" class="fa-solid fa-microchip text-accent"></i>
+          </div>
 
-            <div class="panel">
-                <div class="panel-header">
-                    <span>ESTADÍSTICAS DE USO</span>
-                    <i class="fa-solid fa-chart-bar"></i>
-                </div>
-                
-                <div class="stat-grid">
-                    <div class="stat-card">
-                        <div class="stat-label">Mensajes Totales</div>
-                        <div class="stat-value" id="statMessages">0</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label">Imágenes Generadas</div>
-                        <div class="stat-value" id="statImages">0</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label">Archivos Procesados</div>
-                        <div class="stat-value" id="statFiles">0</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label">Tiempo de Sesión</div>
-                        <div class="stat-value" id="statUptime">0h 0m</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label">Modelo de Lenguaje</div>
-                        <div class="stat-value" id="statLmStatus">...</div>
-                    </div>
-                </div>
-                
-                <div style="margin-top: 1rem; text-align: right;">
-                    <button class="action-btn" id="clearHistoryBtn" title="Limpiar Historial" style="padding: 0.5rem 1rem; font-size: 0.8rem;">
-                        <i class="fa-solid fa-trash"></i> Limpiar Historial
-                    </button>
-                </div>
+          <div class="stat-grid">
+            <div class="stat-card">
+              <div class="stat-label">Identificador Único</div>
+              <div class="stat-value text-accent" id="statusName">...</div>
             </div>
-
-            <div class="panel">
-                <div class="panel-header">
-                    <span>PERSONALIDAD</span>
-                    <i class="fa-solid fa-user-gear"></i>
-                </div>
-                
-                <div class="config-grid" style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem;">
-                    <div class="config-item">
-                        <label for="cfg-personality" class="stat-label" style="margin-bottom: 0.5rem; display: block;">Estilo de Respuesta</label>
-                        <select id="cfg-personality" style="width: 100%; padding: 0.5rem; background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 4px;">
-                            <option value="balanced">Equilibrado</option>
-                            <option value="formal">Formal</option>
-                            <option value="casual">Casual</option>
-                            <option value="creative">Creativo</option>
-                            <option value="precise">Preciso</option>
-                        </select>
-                    </div>
-                    <div class="config-item">
-                        <label for="cfg-verbosity" class="stat-label" style="margin-bottom: 0.5rem; display: block;">Nivel de Detalle</label>
-                        <select id="cfg-verbosity" style="width: 100%; padding: 0.5rem; background: var(--bg-primary); color: var(--text-primary); border: 1px solid var(--border-color); border-radius: 4px;">
-                            <option value="minimal">Mínimo</option>
-                            <option value="normal" selected>Normal</option>
-                            <option value="verbose">Detallado</option>
-                        </select>
-                    </div>
-                </div>
+            <div class="stat-card">
+              <div class="stat-label">Edad (Tiempo Real)</div>
+              <div class="stat-value highlight" id="statusAge">...</div>
             </div>
-
-            <!-- Panel de Aprendizaje y Memoria -->
-            <div class="panel">
-                <div class="panel-header">
-                    <span>🧠 APRENDIZAJE CONTINUO</span>
-                    <i class="fa-solid fa-brain"></i>
-                </div>
-                
-                <div class="stat-grid">
-                    <div class="stat-card">
-                        <div class="stat-label">Eventos de Aprendizaje</div>
-                        <div class="stat-value text-accent" id="learnEvents">0</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label">Usuarios Conocidos</div>
-                        <div class="stat-value" id="learnUsers">0</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label">Hechos Aprendidos</div>
-                        <div class="stat-value" id="learnFacts">0</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label">Feedback Recibido</div>
-                        <div class="stat-value" id="learnFeedback">0</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label">Tasa de Aprobación</div>
-                        <div class="stat-value highlight" id="learnApproval">-%</div>
-                    </div>
-                    <div class="stat-card">
-                        <div class="stat-label">Consolidaciones</div>
-                        <div class="stat-value" id="learnConsolidations">0</div>
-                    </div>
-                </div>
-                
-                <div style="margin-top: 1rem; display: flex; gap: 0.5rem;">
-                    <button class="action-btn" id="forceConsolidateBtn" title="Forzar Consolidación" style="padding: 0.5rem 1rem; font-size: 0.8rem; flex: 1;">
-                        <i class="fa-solid fa-moon"></i> Consolidar Memoria
-                    </button>
-                    <button class="action-btn" id="viewMemoryBtn" title="Ver Memoria" style="padding: 0.5rem 1rem; font-size: 0.8rem; flex: 1;">
-                        <i class="fa-solid fa-database"></i> Ver Memoria
-                    </button>
-                </div>
+            <div class="stat-card">
+              <div class="stat-label">Uso de Memoria</div>
+              <div class="stat-value" id="statusMemory">...</div>
             </div>
-
-            <!-- Panel de Transmutación Alquímica -->
-            <div class="panel">
-                <div id="alchemyContainer">
-                    <!-- El contenido se genera dinámicamente por alchemy.js -->
-                </div>
+            <div class="stat-card">
+              <div class="stat-label">Muestras Procesadas</div>
+              <div class="stat-value" id="statusSamples">0</div>
             </div>
-
-            <div class="panel">
-                <div class="panel-header">
-                    <span>CONFIGURACIÓN DE IA</span>
-                    <i class="fa-solid fa-sliders"></i>
-                </div>
-                
-                <div class="config-grid" style="display: grid; grid-template-columns: 1fr; gap: 1.5rem;">
-                    
-                    <div class="config-item">
-                        <div style="display: flex; justify-content: space-between; margin-bottom: 0.5rem;">
-                            <label for="cfg-temp" class="stat-label">Temperatura (Creatividad)</label>
-                            <span class="stat-value" style="font-size: 0.9rem;" id="val-temp">0.7</span>
-                        </div>
-                        <input type="range" id="cfg-temp" min="0.1" max="2.0" step="0.1" value="0.7" style="width: 100%;">
-                        <small style="color: var(--text-muted); font-size: 0.7rem;">Valores altos = respuestas más creativas</small>
-                    </div>
-
-                    <div class="config-item">
-                        <div style="display: flex; justify-content: space-between; margin-bottom: 0.5rem;">
-                            <label for="cfg-topp" class="stat-label">Top-P (Nucleus Sampling)</label>
-                            <span class="stat-value" style="font-size: 0.9rem;" id="val-topp">0.9</span>
-                        </div>
-                        <input type="range" id="cfg-topp" min="0.1" max="1.0" step="0.05" value="0.9" style="width: 100%;">
-                        <small style="color: var(--text-muted); font-size: 0.7rem;">Controla diversidad de vocabulario</small>
-                    </div>
-
-                    <div class="config-item">
-                        <div style="display: flex; justify-content: space-between; margin-bottom: 0.5rem;">
-                            <label for="cfg-tokens" class="stat-label">Máximo de Tokens</label>
-                            <span class="stat-value" style="font-size: 0.9rem;" id="val-tokens">256</span>
-                        </div>
-                        <input type="range" id="cfg-tokens" min="64" max="1024" step="64" value="256" style="width: 100%;">
-                        <small style="color: var(--text-muted); font-size: 0.7rem;">Longitud máxima de respuesta</small>
-                    </div>
-
-                    <div class="config-item">
-                        <div style="display: flex; justify-content: space-between; margin-bottom: 0.5rem;">
-                            <label for="cfg-lr" class="stat-label">Tasa de Aprendizaje</label>
-                            <span class="stat-value" style="font-size: 0.9rem;" id="val-lr">0.01</span>
-                        </div>
-                        <input type="range" id="cfg-lr" min="0.001" max="0.1" step="0.001" value="0.01" style="width: 100%;">
-                        <small style="color: var(--text-muted); font-size: 0.7rem;">Velocidad de adaptación</small>
-                    </div>
-
-                </div>
-                
-                <div style="margin-top: 2rem; text-align: right;">
-                     <button class="send-btn" id="saveConfigBtn" style="width: auto; display: inline-flex;">
-                        <i class="fa-solid fa-save" style="margin-right: 0.5rem;"></i> Guardar Configuración
-                    </button>
-                </div>
-            </div>
-            
-            <div class="panel" style="margin-top: 1.5rem;">
-                <div class="panel-header">
-                    <span>PARÁMETROS DEL RESERVORIO (ESN)</span>
-                    <i class="fa-solid fa-network-wired"></i>
-                </div>
-                
-                <div class="config-grid" style="display: grid; grid-template-columns: 1fr; gap: 1.5rem;">
-                    
-                    <div class="config-item">
-                        <div style="display: flex; justify-content: space-between; margin-bottom: 0.5rem;">
-                            <label for="cfg-radius" class="stat-label">Radio Espectral</label>
-                            <span class="stat-value" style="font-size: 0.9rem;" id="val-radius">0.95</span>
-                        </div>
-                        <input type="range" id="cfg-radius" min="0.1" max="1.5" step="0.05" value="0.95" style="width: 100%;">
-                        <small style="color: var(--text-muted); font-size: 0.7rem;">Dinámica del reservorio neural</small>
-                    </div>
-
-                    <div class="config-item">
-                        <div style="display: flex; justify-content: space-between; margin-bottom: 0.5rem;">
-                            <label for="cfg-leak" class="stat-label">Tasa de Fuga</label>
-                            <span class="stat-value" style="font-size: 0.9rem;" id="val-leak">0.1</span>
-                        </div>
-                        <input type="range" id="cfg-leak" min="0.01" max="1.0" step="0.01" value="0.1" style="width: 100%;">
-                        <small style="color: var(--text-muted); font-size: 0.7rem;">Memoria temporal del sistema</small>
-                    </div>
-
-                </div>
-            </div>
+          </div>
         </div>
 
-        <!-- View: Ecosystem -->
-        <div id="ecosystemView" style="display: none;">
-            <div class="panel">
-                <div class="panel-header">
-                    <span>SENSELAB CLOUD SUITE</span>
-                    <i class="fa-solid fa-network-wired text-accent"></i>
-                </div>
-                <p style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 1.5rem; line-height: 1.5;">
-                    Eón AI está integrado orgánicamente dentro del ecosistema tecnológico Senselab 2.0. Con la liberación total del plan Business 2.0 de manera gratuita y de código abierto en GitHub, no existen barreras de pago. Para consultas personalizadas o soporte contáctanos en <a href="mailto:contacto@scisenselab.com" style="color: var(--color-sense-400); text-decoration: underline;">contacto@scisenselab.com</a>.
-                </p>
-                
-                <div class="platform-grid">
-                    <a href="https://scisenselab.com" target="_blank" class="platform-card">
-                        <div class="platform-header-row">
-                            <div class="platform-icon"><i class="fa-solid fa-globe"></i></div>
-                            <div>
-                                <div class="platform-title">Portal Principal</div>
-                                <div class="platform-subdomain">scisenselab.com</div>
-                            </div>
-                        </div>
-                        <p class="platform-desc">Landing institucional Senselab 2.0, arquitectura técnica y acceso a los repositorios de GitHub.</p>
-                    </a>
+        <div class="panel">
+          <div class="panel-header">
+            <span>ESTADÍSTICAS DE USO</span>
+            <i class="fa-solid fa-chart-bar"></i>
+          </div>
 
-                    <a href="https://app.scisenselab.com" target="_blank" class="platform-card">
-                        <div class="platform-header-row">
-                            <div class="platform-icon"><i class="fa-solid fa-gauge-high"></i></div>
-                            <div>
-                                <div class="platform-title">Consola ERP</div>
-                                <div class="platform-subdomain">app.scisenselab.com</div>
-                            </div>
-                        </div>
-                        <p class="platform-desc">Gestión empresarial multi-inquilino. Facturación electrónica DGT v4.4, contabilidad y Copilot IA gratuito.</p>
-                    </a>
-
-                    <a href="https://api.scisenselab.com" target="_blank" class="platform-card">
-                        <div class="platform-header-row">
-                            <div class="platform-icon"><i class="fa-solid fa-server"></i></div>
-                            <div>
-                                <div class="platform-title">Core API</div>
-                                <div class="platform-subdomain">api.scisenselab.com</div>
-                            </div>
-                        </div>
-                        <p class="platform-desc">Motor REST en Laravel Sanctum. Documentación interactiva OpenAPI/Swagger y RBAC multi-inquilino.</p>
-                    </a>
-
-                    <a href="https://portal.scisenselab.com" target="_blank" class="platform-card">
-                        <div class="platform-header-row">
-                            <div class="platform-icon"><i class="fa-solid fa-code"></i></div>
-                            <div>
-                                <div class="platform-title">Developer Portal</div>
-                                <div class="platform-subdomain">portal.scisenselab.com</div>
-                            </div>
-                        </div>
-                        <p class="platform-desc">Consola de autoservicio B2B: gestión de API Keys, webhooks, suscripción Business 2.0 y telemetría SSO.</p>
-                    </a>
-
-                    <a href="https://blog.scisenselab.com" target="_blank" class="platform-card">
-                        <div class="platform-header-row">
-                            <div class="platform-icon"><i class="fa-solid fa-book-open"></i></div>
-                            <div>
-                                <div class="platform-title">Tech Blog</div>
-                                <div class="platform-subdomain">blog.scisenselab.com</div>
-                            </div>
-                        </div>
-                        <p class="platform-desc">Documentación técnica, bitácora de ingeniería y guías de desarrollo del ecosistema Senselab.</p>
-                    </a>
-
-                    <a href="https://eon.scisenselab.com" target="_blank" class="platform-card">
-                        <div class="platform-header-row">
-                            <div class="platform-icon" style="color: var(--success); background: rgba(16,185,129,0.1);"><i class="fa-solid fa-circle-nodes"></i></div>
-                            <div>
-                                <div class="platform-title">Eón AI & API</div>
-                                <div class="platform-subdomain">api.eon.scisenselab.com</div>
-                            </div>
-                        </div>
-                        <p class="platform-desc">Motor de red neuronal ESN, dinámica de sistemas colectivos y API para predicción y generación.</p>
-                    </a>
-                </div>
+          <div class="stat-grid">
+            <div class="stat-card">
+              <div class="stat-label">Mensajes Totales</div>
+              <div class="stat-value" id="statMessages">0</div>
             </div>
-
-            <div class="panel">
-                <div class="panel-header">
-                    <span>SIMULADOR DE SESIÓN Y SSO (SSO PROFILE)</span>
-                    <i class="fa-solid fa-id-card"></i>
-                </div>
-                
-                <div class="user-sync-panel">
-                    <div>
-                        <h4 style="font-family: var(--font-display); font-size: 0.8rem; margin-bottom: 1rem; color: var(--text-primary);">SELECCIONAR PERFIL SIMULADO</h4>
-                        <div class="tenant-list">
-                            <div class="tenant-option active" id="tenant-admin" data-role="admin">
-                                <div>
-                                    <div style="font-weight: 600; font-size: 0.8rem;">admin@scisenselab.com</div>
-                                    <small style="color: var(--text-muted); font-size: 0.65rem;">sl_tenant_000001 • Super Administrador</small>
-                                </div>
-                                <span class="tenant-badge admin">Global</span>
-                            </div>
-                            <div class="tenant-option" id="tenant-pro" data-role="pro">
-                                <div>
-                                    <div style="font-weight: 600; font-size: 0.8rem;">cliente@senselab.com</div>
-                                    <small style="color: var(--text-muted); font-size: 0.65rem;">sl_tenant_000003 • Cliente Estándar</small>
-                                </div>
-                                <span class="tenant-badge pro">Pro</span>
-                            </div>
-                            <div class="tenant-option" id="tenant-sandbox" data-role="sandbox">
-                                <div>
-                                    <div style="font-weight: 600; font-size: 0.8rem;">dev@scisenselab.com</div>
-                                    <small style="color: var(--text-muted); font-size: 0.65rem;">sl_tenant_000004 • Desarrollador</small>
-                                </div>
-                                <span class="tenant-badge sandbox">Sandbox</span>
-                            </div>
-                        </div>
-                    </div>
-                    
-                    <div style="background: rgba(0,0,0,0.15); padding: 1.25rem; border-radius: 8px; border: 1px solid var(--border); display: flex; flex-direction: column; gap: 0.75rem;">
-                        <h4 style="font-family: var(--font-display); font-size: 0.75rem; color: var(--color-sense-400); letter-spacing: 0.05em;">ESTADO SSO (localStorage)</h4>
-                        
-                        <div style="display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.75rem;">
-                            <div style="display: flex; justify-content: space-between;"><span style="color: var(--text-muted);">Usuario:</span> <span id="sso-user-name" style="font-weight: 600;">Ing. Jeremy Arias Solano</span></div>
-                            <div style="display: flex; justify-content: space-between;"><span style="color: var(--text-muted);">Email:</span> <span id="sso-user-email" style="font-family: var(--font-mono); font-size: 0.7rem;">admin@scisenselab.com</span></div>
-                            <div style="display: flex; justify-content: space-between;"><span style="color: var(--text-muted);">Tenant ID:</span> <span id="sso-user-tenant" style="font-family: var(--font-mono); font-size: 0.7rem;">sl_tenant_000001</span></div>
-                            <div style="display: flex; justify-content: space-between;"><span style="color: var(--text-muted);">Plan Contratado:</span> <span id="sso-user-plan" class="tenant-badge admin" style="display:inline-block;">Business 2.0 (Gratis)</span></div>
-                            <div style="display: flex; justify-content: space-between;"><span style="color: var(--text-muted);">Autenticación SSO:</span> <span style="color: var(--success); font-weight: 600;"><i class="fa-solid fa-shield-halved"></i> Activa (.scisenselab.com)</span></div>
-                        </div>
-                        
-                        <div style="margin-top: auto; padding-top: 0.75rem; border-top: 1px solid rgba(255,255,255,0.05);">
-                            <div style="font-size: 0.65rem; color: var(--text-muted); line-height: 1.3;">
-                                Cambiar de inquilino actualizará la estructura JSON del usuario en el navegador y notificará por BroadcastChannel a las pestañas activas de Senselab.
-                            </div>
-                        </div>
-                    </div>
-                </div>
+            <div class="stat-card">
+              <div class="stat-label">Imágenes Generadas</div>
+              <div class="stat-value" id="statImages">0</div>
             </div>
+            <div class="stat-card">
+              <div class="stat-label">Archivos Procesados</div>
+              <div class="stat-value" id="statFiles">0</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Tiempo de Sesión</div>
+              <div class="stat-value" id="statUptime">0s</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Motor de Inferencia</div>
+              <div class="stat-value" id="statLmStatus">...</div>
+            </div>
+          </div>
+
+          <div class="panel-actions-right">
+            <button
+              type="button"
+              class="action-btn outlined-btn"
+              id="clearHistoryBtn"
+              title="Limpiar Historial"
+            >
+              <i class="fa-solid fa-trash"></i> Limpiar Historial
+            </button>
+          </div>
         </div>
 
-        <!-- View: Genesis & Components -->
-        <div id="genesisView" style="display: none;">
-            <div class="panel">
-                <div class="panel-header">
-                    <span>LÍNEA DE TIEMPO DEL PROYECTO EÓN</span>
-                    <i class="fa-solid fa-timeline text-accent"></i>
-                </div>
-                <p style="font-size: 0.8rem; color: var(--text-secondary); margin-bottom: 1.5rem; line-height: 1.5;">
-                    Desarrollo progresivo y sistemático del sistema Eón AI, desde sus cimientos matemáticos en Python hasta la arquitectura de modelos autorregresivos colaborativos.
-                </p>
-                
-                <div class="timeline">
-                    <div class="timeline-item completed">
-                        <div class="timeline-header">
-                            <span class="timeline-title">Fase 1: Foundations (Fundamentos)</span>
-                            <span class="timeline-badge">Completado</span>
-                        </div>
-                        <div class="timeline-content">Implementación matemática del Echo State Network (ESN) en Python. Definición de matrices recurrentes, inicializadores, radio espectral y regresión Ridge.</div>
-                    </div>
+        <div class="panel">
+          <div class="panel-header">
+            <span>PERSONALIDAD</span>
+            <i class="fa-solid fa-user-gear"></i>
+          </div>
 
-                    <div class="timeline-item completed">
-                        <div class="timeline-header">
-                            <span class="timeline-title">Fase 2: C Core (libAeon C Library)</span>
-                            <span class="timeline-badge">Completado</span>
-                        </div>
-                        <div class="timeline-content">Reescritura de las rutinas de simulación matricial y activación neuronal en C puro para un rendimiento nativo. Construcción de extensiones de Python y bindings.</div>
-                    </div>
-
-                    <div class="timeline-item completed">
-                        <div class="timeline-header">
-                            <span class="timeline-title">Fase 3: Integration (Arquitectura Completa)</span>
-                            <span class="timeline-badge">Completado</span>
-                        </div>
-                        <div class="timeline-content">Acoplamiento del servidor web Flask, el broker MQTT (Mosquitto) y el puente WebSocket (ws-bridge) para telemetría bidireccional en tiempo real con el navegador.</div>
-                    </div>
-
-                    <div class="timeline-item completed">
-                        <div class="timeline-header">
-                            <span class="timeline-title">Fase 4: Hardware Integration (Edge Computing)</span>
-                            <span class="timeline-badge">Completado</span>
-                        </div>
-                        <div class="timeline-content">Algoritmos de procesamiento analógico a digital para señales físicas en microcontroladores periféricos, conectándose de forma distribuida a la red local.</div>
-                    </div>
-
-                    <div class="timeline-item completed">
-                        <div class="timeline-header">
-                            <span class="timeline-title">Fase 5: Applications (Oráculo & Alquimia)</span>
-                            <span class="timeline-badge">Completado</span>
-                        </div>
-                        <div class="timeline-content">Diseño de la consola de transmutación de elementos (Nigredo, Albedo, Rubedo) y del oráculo neuronal I-Ching que predice hexagramas usando el estado interno del reservorio.</div>
-                    </div>
-
-                    <div class="timeline-item completed">
-                        <div class="timeline-header">
-                            <span class="timeline-title">Fase 6: Collective Mind (Mente Colectiva)</span>
-                            <span class="timeline-badge">Completado</span>
-                        </div>
-                        <div class="timeline-content">Creación del protocolo de compresión de pesos 1-Bit (comprimiendo 17x) y el procesador homeostático de la mente grupal (Egrégor) para coordinación federada sin datos centralizados.</div>
-                    </div>
-
-                    <div class="timeline-item completed">
-                        <div class="timeline-header">
-                            <span class="timeline-title">Fase 7: Language (Modelos de Lenguaje TinyLM)</span>
-                            <span class="timeline-badge">Completado</span>
-                        </div>
-                        <div class="timeline-content">Diseño de TinyLMv2, un modelo autoregresivo basado en ESN para generación de texto, y el orquestador colaborativo multi-nodo para el chat interactivo de Eón.</div>
-                    </div>
-                </div>
+          <div class="config-grid two-cols">
+            <div class="config-item">
+              <label for="cfg-personality" class="stat-label">Estilo de Respuesta</label>
+              <select id="cfg-personality">
+                <option value="balanced">Equilibrado</option>
+                <option value="formal">Formal</option>
+                <option value="casual">Casual</option>
+                <option value="creative">Creativo</option>
+                <option value="precise">Preciso</option>
+              </select>
             </div>
-
-            <div class="panel">
-                <div class="panel-header">
-                    <span>COMPONENTES Y ARQUITECTURA DE EÓN</span>
-                    <i class="fa-solid fa-sitemap"></i>
-                </div>
-                
-                <div class="component-grid">
-                    <div class="component-card">
-                        <div class="component-icon-title">
-                            <i class="fa-solid fa-magnifying-glass"></i>
-                            <div class="component-name">Intent Analyzer</div>
-                        </div>
-                        <div class="component-role">Nodo ESN Especializado (Role: Intent)</div>
-                        <p class="component-desc">Analiza morfológica y estadísticamente el mensaje del usuario para detectar la intención (saludo, código, pregunta, etc.).</p>
-                        <div class="component-tech">Input: 32D Vector • Output: 5D Softmax</div>
-                    </div>
-
-                    <div class="component-card">
-                        <div class="component-icon-title">
-                            <i class="fa-solid fa-keyboard"></i>
-                            <div class="component-name">Response Generator</div>
-                        </div>
-                        <div class="component-role">Nodo ESN Especializado (Role: Response)</div>
-                        <p class="component-desc">A partir del estado recurrente, define la longitud, nivel de formalidad, tono y palabras clave recomendadas para la respuesta.</p>
-                        <div class="component-tech">Input: 32D Vector • Output: 16D State</div>
-                    </div>
-
-                    <div class="component-card">
-                        <div class="component-icon-title">
-                            <i class="fa-solid fa-scale-balanced"></i>
-                            <div class="component-name">Coherence Validator</div>
-                        </div>
-                        <div class="component-role">Nodo ESN Especializado (Role: Coherence)</div>
-                        <p class="component-desc">Verifica la consistencia contextual comparando el estado actual con el historial dinámico de la conversación.</p>
-                        <div class="component-tech">Input: 32D Vector • Output: 1D Scalar</div>
-                    </div>
-
-                    <div class="component-card">
-                        <div class="component-icon-title">
-                            <i class="fa-solid fa-paper-plane"></i>
-                            <div class="component-name">TinyLMv2 Engine</div>
-                        </div>
-                        <div class="component-role">Model Server (Flask:5001)</div>
-                        <p class="component-desc">Servidor de inferencia autoregresiva. Almacena embeddings y predice probabilidades de tokens basándose en matrices ESN.</p>
-                        <div class="component-tech">Language Model • Python Slim</div>
-                    </div>
-
-                    <div class="component-card">
-                        <div class="component-icon-title">
-                            <i class="fa-solid fa-network-wired"></i>
-                            <div class="component-name">MQTT Broker & WS Bridge</div>
-                        </div>
-                        <div class="component-role">eon-mqtt (1883) & eon-ws-bridge (8765)</div>
-                        <p class="component-desc">Mosquitto se encarga del tránsito interno de pesos comprimidos LoRa/WiFi, y el bridge los retransmite a WebSockets.</p>
-                        <div class="component-tech">C Broker & Async Python Bridge</div>
-                    </div>
-
-                    <div class="component-card">
-                        <div class="component-icon-title">
-                            <i class="fa-solid fa-users-gear"></i>
-                            <div class="component-name">Collective Mind</div>
-                        </div>
-                        <div class="component-role">eon-collective (Federated Learning)</div>
-                        <p class="component-desc">Coordina la Mente Colectiva. Aplica marcas de agua digitales neuronales (NeuralWatermark) y ejecuta homeostasis del Egrégor.</p>
-                        <div class="component-tech">Watermarked 1-bit Weight Sync</div>
-                    </div>
-                </div>
+            <div class="config-item">
+              <label for="cfg-verbosity" class="stat-label">Nivel de Detalle</label>
+              <select id="cfg-verbosity">
+                <option value="minimal">Mínimo</option>
+                <option value="normal" selected>Normal</option>
+                <option value="verbose">Detallado</option>
+              </select>
             </div>
+          </div>
         </div>
 
-        <!-- View: Ayuda & Info -->
-        <div id="helpView" style="display: none;">
-            <div class="panel">
-                <div class="panel-header">
-                    <span>GUÍA DE LA INTERFAZ DE EÓN AI</span>
-                    <i class="fa-regular fa-circle-question text-accent"></i>
-                </div>
-                
-                <div class="info-section">
-                    <div class="info-question"><i class="fa-solid fa-circle-chevron-right"></i> ¿Cómo funciona el Chat Colaborativo de Eón?</div>
-                    <div class="info-answer">
-                        Cuando escribes un mensaje, este se envía en paralelo a tres nodos especializados del reservorio (Intención, Respuesta y Coherencia). Cada nodo procesa el texto y modula el estado dinámico general. Luego, el motor TinyLMv2 genera los tokens de la respuesta final ajustándose a la personalidad y la retroalimentación del Egrégor colectivo.
-                    </div>
-                </div>
+        <!-- Panel de Aprendizaje y Memoria -->
+        <div class="panel">
+          <div class="panel-header">
+            <span>🧠 APRENDIZAJE CONTINUO</span>
+            <i class="fa-solid fa-brain"></i>
+          </div>
 
-                <div class="info-section">
-                    <div class="info-question"><i class="fa-solid fa-circle-chevron-right"></i> ¿Qué representa el gráfico de "Eón Dream"?</div>
-                    <div class="info-answer">
-                        Eón Dream es una ventana directa a la "mente" del sistema. En el modo **Grid** ves el estado de activación analógico de las 100 neuronas del reservorio en tiempo real. En el modo **Path** puedes seguir la trayectoria caótica de las dos dimensiones principales en el espacio de fase. Si desactivas el **Pulse**, las neuronas responderán a ruido aleatorio de fondo en lugar de a ondas estructuradas.
-                    </div>
-                </div>
+          <div class="stat-grid">
+            <div class="stat-card">
+              <div class="stat-label">Eventos de Aprendizaje</div>
+              <div class="stat-value text-accent" id="learnEvents">0</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Usuarios Conocidos</div>
+              <div class="stat-value" id="learnUsers">0</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Hechos Aprendidos</div>
+              <div class="stat-value" id="learnFacts">0</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Feedback Recibido</div>
+              <div class="stat-value" id="learnFeedback">0</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Tasa de Aprobación</div>
+              <div class="stat-value highlight" id="learnApproval">-%</div>
+            </div>
+            <div class="stat-card">
+              <div class="stat-label">Consolidaciones</div>
+              <div class="stat-value" id="learnConsolidations">0</div>
+            </div>
+          </div>
 
-                <div class="info-section">
-                    <div class="info-question"><i class="fa-solid fa-circle-chevron-right"></i> ¿Qué es la "Transmutación Alquímica"?</div>
-                    <div class="info-answer">
-                        Es una analogía interactiva sobre las fases de optimización y consolidación de un sistema neuronal:
-                        <br>• <strong>Nigredo (Disolución)</strong>: Introduce caos y perturba los pesos para explorar el espacio de pérdida.
-                        <br>• <strong>Albedo (Purificación)</strong>: Normaliza y regulariza los pesos mediante regresión Ridge.
-                        <br>• <strong>Rubedo (Consolidación)</strong>: Fija el conocimiento y graba la firma digital neuronal (Watermarking).
-                    </div>
-                </div>
+          <div class="panel-actions-row">
+            <button
+              type="button"
+              class="action-btn outlined-btn flex-1"
+              id="forceConsolidateBtn"
+              title="Ejecutar poda sináptica y consolidación Tzimtzum"
+            >
+              <i class="fa-solid fa-moon"></i> Consolidar Memoria
+            </button>
+            <button
+              type="button"
+              class="action-btn outlined-btn flex-1"
+              id="viewMemoryBtn"
+              title="Ver resumen de memoria"
+            >
+              <i class="fa-solid fa-database"></i> Ver Memoria
+            </button>
+          </div>
+        </div>
 
-                <div class="info-section">
-                    <div class="info-question"><i class="fa-brands fa-github"></i> ¿El proyecto es de Código Abierto (Open Source)?</div>
-                    <div class="info-answer">
-                        Sí, el Proyecto Eón es completamente de código abierto. Puedes explorar el código fuente del núcleo en C, la simulación de ESN, el broker del Egrégor colectivo y el firmware para microcontroladores en nuestro repositorio de GitHub: <a href="https://github.com/jeremy-sud/Eon-AI-Project" target="_blank" style="color: var(--accent); text-decoration: underline;">github.com/jeremy-sud/Eon-AI-Project</a>. ¡Las contribuciones y Pull Requests son bienvenidos!
-                    </div>
-                </div>
+        <!-- Panel de Transmutación Alquímica -->
+        <div class="panel">
+          <div id="alchemyContainer">
+            <!-- Generado dinámicamente por alchemy.js -->
+          </div>
+        </div>
+
+        <!-- Configuración de IA -->
+        <div class="panel">
+          <div class="panel-header">
+            <span>CONFIGURACIÓN DE IA</span>
+            <i class="fa-solid fa-sliders"></i>
+          </div>
+
+          <div class="config-grid">
+            <div class="config-item">
+              <div class="config-row-head">
+                <label for="cfg-temp" class="stat-label">Temperatura (Creatividad)</label>
+                <span class="stat-value small-val" id="val-temp">0.7</span>
+              </div>
+              <input type="range" id="cfg-temp" min="0.1" max="2.0" step="0.1" value="0.7" />
+              <small>Valores altos generan respuestas más diversas</small>
             </div>
 
-            <div class="panel">
-                <div class="panel-header">
-                    <span>GUÍA DE HIPERPARÁMETROS</span>
-                    <i class="fa-solid fa-gears"></i>
-                </div>
-                
-                <div class="info-section">
-                    <div class="info-question"><i class="fa-solid fa-circle-info"></i> Radio Espectral (Spectral Radius)</div>
-                    <div class="info-answer">
-                        Controla el eigenvalor máximo del reservorio. Valores cercanos o mayores a 1.0 aumentan la "memoria" del sistema a largo plazo pero introducen dinámicas no lineales complejas y caos. Valores bajos (ej: 0.5) estabilizan el sistema pero limitan la memoria temporal.
-                    </div>
-                </div>
-
-                <div class="info-section">
-                    <div class="info-question"><i class="fa-solid fa-circle-info"></i> Tasa de Fuga (Leak Rate)</div>
-                    <div class="info-answer">
-                        Define la velocidad de decaimiento del estado interno al asimilar un nuevo estímulo. Una tasa baja (ej: 0.1) mezcla fuertemente el pasado con el presente, ideal para secuencias largas y lentas. Una tasa alta (ej: 1.0) reacciona al instante, descartando la inercia temporal.
-                    </div>
-                </div>
-
-                <div class="info-section">
-                    <div class="info-question"><i class="fa-solid fa-circle-info"></i> Temperatura y Top-P</div>
-                    <div class="info-answer">
-                        Hiperparámetros de muestreo de TinyLMv2. La <strong>Temperatura</strong> amplifica o mitiga las probabilidades de palabras menos comunes (mayor creatividad). El <strong>Top-P</strong> (Nucleus Sampling) delimita el conjunto de palabras candidatas acumuladas para evitar tokens incoherentes.
-                    </div>
-                </div>
+            <div class="config-item">
+              <div class="config-row-head">
+                <label for="cfg-topp" class="stat-label">Top-P (Nucleus Sampling)</label>
+                <span class="stat-value small-val" id="val-topp">0.9</span>
+              </div>
+              <input type="range" id="cfg-topp" min="0.1" max="1.0" step="0.05" value="0.9" />
+              <small>Controla la probabilidad acumulada de tokens candidatos</small>
             </div>
+
+            <div class="config-item">
+              <div class="config-row-head">
+                <label for="cfg-tokens" class="stat-label">Máximo de Tokens</label>
+                <span class="stat-value small-val" id="val-tokens">256</span>
+              </div>
+              <input type="range" id="cfg-tokens" min="64" max="1024" step="64" value="256" />
+              <small>Longitud máxima de cada respuesta generada</small>
+            </div>
+
+            <div class="config-item">
+              <div class="config-row-head">
+                <label for="cfg-lr" class="stat-label">Tasa de Aprendizaje (NLMS / Oja)</label>
+                <span class="stat-value small-val" id="val-lr">0.01</span>
+              </div>
+              <input type="range" id="cfg-lr" min="0.001" max="0.1" step="0.001" value="0.01" />
+              <small>Velocidad de adaptación online del reservorio</small>
+            </div>
+          </div>
+
+          <div class="panel-actions-right">
+            <button type="button" class="send-btn auto-width-btn" id="saveConfigBtn">
+              <i class="fa-solid fa-floppy-disk"></i> Guardar Configuración
+            </button>
+          </div>
+        </div>
+
+        <!-- Parámetros del Reservorio ESN -->
+        <div class="panel">
+          <div class="panel-header">
+            <span>PARÁMETROS DEL RESERVORIO (ESN)</span>
+            <i class="fa-solid fa-network-wired"></i>
+          </div>
+
+          <div class="config-grid">
+            <div class="config-item">
+              <div class="config-row-head">
+                <label for="cfg-radius" class="stat-label">Radio Espectral (ρ)</label>
+                <span class="stat-value small-val" id="val-radius">0.95</span>
+              </div>
+              <input type="range" id="cfg-radius" min="0.1" max="1.5" step="0.05" value="0.95" />
+              <small>Controla la criticidad y memoria del reservorio (actualiza Eón Dream en vivo)</small>
+            </div>
+
+            <div class="config-item">
+              <div class="config-row-head">
+                <label for="cfg-leak" class="stat-label">Tasa de Fuga (α · Leak Rate)</label>
+                <span class="stat-value small-val" id="val-leak">0.1</span>
+              </div>
+              <input type="range" id="cfg-leak" min="0.01" max="1.0" step="0.01" value="0.1" />
+              <small>Equilibrio entre inercia temporal y respuesta inmediata</small>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- View: Ecosystem -->
+      <div id="ecosystemView" style="display: none">
+        <div class="panel">
+          <div class="panel-header">
+            <span>SENSELAB CLOUD SUITE</span>
+            <i class="fa-solid fa-network-wired text-accent"></i>
+          </div>
+          <p class="panel-intro">
+            Eón AI está integrado orgánicamente dentro del ecosistema tecnológico Senselab 2.0 (Core API v6.1.0). El plan Business 2.0 es gratuito y de código abierto en GitHub. Contacto y soporte oficial en
+            <a href="mailto:contacto@scisenselab.com" class="inline-link">contacto@scisenselab.com</a>.
+          </p>
+
+          <div class="platform-grid">
+            <a href="https://scisenselab.com" target="_blank" rel="noopener noreferrer" class="platform-card">
+              <div class="platform-header-row">
+                <div class="platform-icon"><i class="fa-solid fa-globe"></i></div>
+                <div>
+                  <div class="platform-title">Portal Principal</div>
+                  <div class="platform-subdomain">scisenselab.com</div>
+                </div>
+              </div>
+              <p class="platform-desc">
+                Landing institucional Senselab 2.0, arquitectura técnica y acceso a los repositorios de código abierto.
+              </p>
+            </a>
+
+            <a href="https://app.scisenselab.com" target="_blank" rel="noopener noreferrer" class="platform-card">
+              <div class="platform-header-row">
+                <div class="platform-icon"><i class="fa-solid fa-gauge-high"></i></div>
+                <div>
+                  <div class="platform-title">Consola ERP</div>
+                  <div class="platform-subdomain">app.scisenselab.com</div>
+                </div>
+              </div>
+              <p class="platform-desc">
+                Gestión empresarial multi-inquilino: facturación electrónica DGT v4.4, contabilidad, inventario y Copilot IA.
+              </p>
+            </a>
+
+            <a href="https://api.scisenselab.com" target="_blank" rel="noopener noreferrer" class="platform-card">
+              <div class="platform-header-row">
+                <div class="platform-icon"><i class="fa-solid fa-server"></i></div>
+                <div>
+                  <div class="platform-title">Core API v6.1.0</div>
+                  <div class="platform-subdomain">api.scisenselab.com</div>
+                </div>
+              </div>
+              <p class="platform-desc">
+                Motor REST Laravel Sanctum con OpenAPI/Swagger, RBAC multi-inquilino, MFA 2FA y OAuth opaco.
+              </p>
+            </a>
+
+            <a href="https://portal.scisenselab.com" target="_blank" rel="noopener noreferrer" class="platform-card">
+              <div class="platform-header-row">
+                <div class="platform-icon"><i class="fa-solid fa-code"></i></div>
+                <div>
+                  <div class="platform-title">Developer Portal</div>
+                  <div class="platform-subdomain">portal.scisenselab.com</div>
+                </div>
+              </div>
+              <p class="platform-desc">
+                Consola de autoservicio B2B: gestión de API Keys, webhooks, suscripción Business 2.0 y telemetría SSO.
+              </p>
+            </a>
+
+            <a href="https://blog.scisenselab.com" target="_blank" rel="noopener noreferrer" class="platform-card">
+              <div class="platform-header-row">
+                <div class="platform-icon"><i class="fa-solid fa-book-open"></i></div>
+                <div>
+                  <div class="platform-title">Tech Blog</div>
+                  <div class="platform-subdomain">blog.scisenselab.com</div>
+                </div>
+              </div>
+              <p class="platform-desc">
+                Documentación técnica, bitácora de ingeniería y guías de desarrollo del ecosistema Senselab.
+              </p>
+            </a>
+
+            <a href="/dashboard" class="platform-card">
+              <div class="platform-header-row">
+                <div class="platform-icon platform-icon-success">
+                  <i class="fa-solid fa-circle-nodes"></i>
+                </div>
+                <div>
+                  <div class="platform-title">Eón Dashboard v2.0</div>
+                  <div class="platform-subdomain">eon.scisenselab.com/dashboard</div>
+                </div>
+              </div>
+              <p class="platform-desc">
+                Topología interactiva D3.js de nodos, monitoreo del Egrégor colectivo y detección de anomalías.
+              </p>
+            </a>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <span>ESTADO DE SESIÓN UNIFICADA (SSO .scisenselab.com)</span>
+            <i class="fa-solid fa-id-card"></i>
+          </div>
+
+          <div class="sso-status-box">
+            <div class="sso-kv-list">
+              <div class="sso-kv-row">
+                <span class="text-muted">Usuario activo:</span>
+                <span id="sso-user-name" class="sso-kv-val">Modo Invitado (Open Source)</span>
+              </div>
+              <div class="sso-kv-row">
+                <span class="text-muted">Correo:</span>
+                <span id="sso-user-email" class="sso-kv-mono">Sin sesión iniciada</span>
+              </div>
+              <div class="sso-kv-row">
+                <span class="text-muted">Tenant ID:</span>
+                <span id="sso-user-tenant" class="sso-kv-mono">—</span>
+              </div>
+              <div class="sso-kv-row">
+                <span class="text-muted">Plan:</span>
+                <span id="sso-user-plan" class="tenant-badge sandbox">INVITADO</span>
+              </div>
+              <div class="sso-kv-row">
+                <span class="text-muted">Sincronización SSO:</span>
+                <span class="text-success sso-kv-val">
+                  <i class="fa-solid fa-shield-halved"></i> Cookies comodín (.scisenselab.com) + BroadcastChannel
+                </span>
+              </div>
+            </div>
+
+            <div class="sso-status-footer">
+              <small>
+                Al iniciar sesión en cualquier subdominio de Senselab (Portal, ERP o Eón AI), tu identidad Senselab ID se sincroniza automáticamente con Core API v6.1.0.
+              </small>
+              <button type="button" id="ecoGoProfileBtn" class="send-btn auto-width-btn">
+                <i class="fa-solid fa-user-shield"></i> Gestionar Senselab ID
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- View: Genesis & Components -->
+      <div id="genesisView" style="display: none">
+        <div class="panel">
+          <div class="panel-header">
+            <span>LÍNEA DE TIEMPO DEL PROYECTO EÓN</span>
+            <i class="fa-solid fa-timeline text-accent"></i>
+          </div>
+          <p class="panel-intro">
+            Evolución del sistema Eón AI desde los fundamentos matemáticos del Reservoir Computing hasta la optimización formal con Cholesky LLᵀ, reservorios ortogonales de Cayley y publicación académica.
+          </p>
+
+          <div class="timeline">
+            <div class="timeline-item completed">
+              <div class="timeline-header">
+                <span class="timeline-title">Fase 1: Foundations (Fundamentos ESN)</span>
+                <span class="timeline-badge">Completado</span>
+              </div>
+              <div class="timeline-content">
+                Implementación matemática del Echo State Network (ESN) en Python: matrices recurrentes, radio espectral, regresión Ridge y filtro Kalman.
+              </div>
+            </div>
+
+            <div class="timeline-item completed">
+              <div class="timeline-header">
+                <span class="timeline-title">Fase 2: C Core (libAeon · 1.3 KB RAM)</span>
+                <span class="timeline-badge">Completado</span>
+              </div>
+              <div class="timeline-content">
+                Núcleo ultraligero en C puro con cuantización Q8.8/Q4 y descomposición de Cholesky LLᵀ para rendimiento nativo en Cortex-M4/ESP32.
+              </div>
+            </div>
+
+            <div class="timeline-item completed">
+              <div class="timeline-header">
+                <span class="timeline-title">Fase 3: Integration (Web + AeonJS)</span>
+                <span class="timeline-badge">Completado</span>
+              </div>
+              <div class="timeline-content">
+                Servidor REST Flask, cliente Edge puro en JavaScript (AeonCore), broker MQTT Mosquitto y puente WebSocket para telemetría en vivo.
+              </div>
+            </div>
+
+            <div class="timeline-item completed">
+              <div class="timeline-header">
+                <span class="timeline-title">Fase 4: Hardware Integration (Edge IoT)</span>
+                <span class="timeline-badge">Completado</span>
+              </div>
+              <div class="timeline-content">
+                Firmware Arduino/ESP32 + LoRa P2P y actualizaciones OTA para inferencia autónoma en microcontroladores periféricos.
+              </div>
+            </div>
+
+            <div class="timeline-item completed">
+              <div class="timeline-header">
+                <span class="timeline-title">Fase 5: Applications (Alquimia &amp; Oráculo)</span>
+                <span class="timeline-badge">Completado</span>
+              </div>
+              <div class="timeline-content">
+                Pipeline de acondicionamiento de señales (Nigredo, Albedo, Rubedo) y Oráculo I-Ching Neural basado en estados del reservorio.
+              </div>
+            </div>
+
+            <div class="timeline-item completed">
+              <div class="timeline-header">
+                <span class="timeline-title">Fase 6: Collective Mind (Egrégor &amp; 1-Bit)</span>
+                <span class="timeline-badge">Completado</span>
+              </div>
+              <div class="timeline-content">
+                Protocolo de sincronización de pesos de 1-Bit (~8.3×–17× compresión), Watermark Neural criptográfico y homeostasis federada.
+              </div>
+            </div>
+
+            <div class="timeline-item completed">
+              <div class="timeline-header">
+                <span class="timeline-title">Fase 7: Language (TinyLMv2 + RAG Edge)</span>
+                <span class="timeline-badge">Completado</span>
+              </div>
+              <div class="timeline-content">
+                Modelo autorregresivo ligero TinyLMv2 con TinyAttention, RAG sobre documentación local y memoria factual con timestamps.
+              </div>
+            </div>
+
+            <div class="timeline-item completed">
+              <div class="timeline-header">
+                <span class="timeline-title">Fase 8: Optimización Formal &amp; Paper Científico</span>
+                <span class="timeline-badge">v2.4.1</span>
+              </div>
+              <div class="timeline-content">
+                Factorización de Cholesky LLᵀ (2.98× aceleración en Cortex-M4), reservorios ortogonales de Cayley, plasticidad de Oja normalizada, ciclos circadianos y paper académico LaTeX.
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <span>COMPONENTES Y ARQUITECTURA DE EÓN</span>
+            <i class="fa-solid fa-sitemap"></i>
+          </div>
+
+          <div class="component-grid">
+            <div class="component-card">
+              <div class="component-icon-title">
+                <i class="fa-solid fa-microchip"></i>
+                <div class="component-name">libAeon C &amp; AeonJS</div>
+              </div>
+              <div class="component-role">Motor ESN Dual (C Q8.8 + Browser JS)</div>
+              <p class="component-desc">
+                Ejecuta inferencia y aprendizaje continuo tanto en microcontroladores de 1.3 KB RAM como en modo Edge local dentro del navegador.
+              </p>
+              <div class="component-tech">Cholesky LLᵀ · Cayley · NLMS O(N)</div>
+            </div>
+
+            <div class="component-card">
+              <div class="component-icon-title">
+                <i class="fa-solid fa-flask"></i>
+                <div class="component-name">Pipeline Alquímico</div>
+              </div>
+              <div class="component-role">Signal Conditioning (Kalman + Z-Score)</div>
+              <p class="component-desc">
+                Acondiciona señales ruidosas mediante filtro de Kalman 1D, interpolación de outliers, normalización y predicción ESN.
+              </p>
+              <div class="component-tech">Nigredo → Albedo → Rubedo</div>
+            </div>
+
+            <div class="component-card">
+              <div class="component-icon-title">
+                <i class="fa-solid fa-paper-plane"></i>
+                <div class="component-name">TinyLMv2 Engine</div>
+              </div>
+              <div class="component-role">Model Server (Flask:5001)</div>
+              <p class="component-desc">
+                Inferencia autorregresiva ligera basada en ESN con mecanismo TinyAttention y aprendizaje online desde texto o archivos.
+              </p>
+              <div class="component-tech">Word-Level ESN · RAG Ligero</div>
+            </div>
+
+            <div class="component-card">
+              <div class="component-icon-title">
+                <i class="fa-solid fa-network-wired"></i>
+                <div class="component-name">MQTT Broker &amp; WS Bridge</div>
+              </div>
+              <div class="component-role">eon-mqtt (1883) &amp; eon-ws-bridge (8765)</div>
+              <p class="component-desc">
+                Mosquitto coordina pesos comprimidos 1-Bit desde nodos ESP32/LoRa y el puente WebSocket los transmite al Dashboard v2.0.
+              </p>
+              <div class="component-tech">1-Bit Sync · Async Python Bridge</div>
+            </div>
+
+            <div class="component-card">
+              <div class="component-icon-title">
+                <i class="fa-solid fa-users-gear"></i>
+                <div class="component-name">Collective Mind (Egrégor)</div>
+              </div>
+              <div class="component-role">eon-collective (Federated Learning)</div>
+              <p class="component-desc">
+                Coordina nodos distribuidos aplicando marcas de agua neuronales (NeuralWatermark) y regulación homeostática colectiva.
+              </p>
+              <div class="component-tech">Watermarked 1-Bit Weight Sync</div>
+            </div>
+
+            <div class="component-card">
+              <div class="component-icon-title">
+                <i class="fa-solid fa-moon"></i>
+                <div class="component-name">Ciclos Circadianos &amp; Tzimtzum</div>
+              </div>
+              <div class="component-role">Plasticidad de Oja + Consolidación</div>
+              <p class="component-desc">
+                Modula tasa de aprendizaje, ruido y poda sináptica según la fase energética para preservar estabilidad a largo plazo.
+              </p>
+              <div class="component-tech">CircadianClock · Oja Plasticity</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- View: Ayuda & Info -->
+      <div id="helpView" style="display: none">
+        <div class="panel">
+          <div class="panel-header">
+            <span>GUÍA DE LA INTERFAZ DE EÓN AI</span>
+            <i class="fa-regular fa-circle-question text-accent"></i>
+          </div>
+
+          <div class="info-section">
+            <div class="info-question">
+              <i class="fa-solid fa-circle-chevron-right"></i> ¿Qué significa "Modo Edge Local (AeonJS)"?
+            </div>
+            <div class="info-answer">
+              Si el servidor remoto en la nube (<code>api.eon.scisenselab.com</code>) se encuentra en mantenimiento o sin conexión, Eón AI activa automáticamente su núcleo JavaScript <strong>AeonCore</strong> en tu navegador. Puedes seguir ejecutando Eón Dream, Transmutación Alquímica (filtro Kalman + ESN), cálculos, predicción de secuencias, arte neuronal procedural y ajuste de hiperparámetros sin interrupciones ni errores.
+            </div>
+          </div>
+
+          <div class="info-section">
+            <div class="info-question">
+              <i class="fa-solid fa-circle-chevron-right"></i> ¿Qué representa el gráfico de "Eón Dream"?
+            </div>
+            <div class="info-answer">
+              Eón Dream muestra el estado interno de las 100 neuronas del reservorio en tiempo real. En modo <strong>Grid</strong> ves la activación de cada neurona; en modo <strong>Path</strong> observas la trayectoria caótica en el espacio de fase. Al modificar el Radio Espectral (ρ) o la Tasa de Fuga (α) en <em>Estado &amp; Config</em>, la dinámica cambia al instante.
+            </div>
+          </div>
+
+          <div class="info-section">
+            <div class="info-question">
+              <i class="fa-solid fa-circle-chevron-right"></i> ¿Qué es la "Transmutación Alquímica"?
+            </div>
+            <div class="info-answer">
+              Es el pipeline interactivo de acondicionamiento de señales Edge:
+              <br />• <strong>Nigredo (Ingesta)</strong>: Recibe señal cruda con ruido y picos atípicos.
+              <br />• <strong>Albedo (Purificación)</strong>: Aplica filtro de Kalman 1D, detección Z-score y suavizado.
+              <br />• <strong>Rubedo (Inferencia)</strong>: Predice el siguiente estado mediante el reservorio ESN y grafica las tres capas en tiempo real.
+            </div>
+          </div>
+
+          <div class="info-section">
+            <div class="info-question">
+              <i class="fa-brands fa-github"></i> ¿El proyecto es de Código Abierto?
+            </div>
+            <div class="info-answer">
+              Sí, el Proyecto Eón es de código abierto (AGPLv3 con opción comercial para integraciones cerradas). Explora el código fuente en
+              <a
+                href="https://github.com/jeremy-sud/Eon-AI-Project"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-link"
+              >
+                github.com/jeremy-sud/Eon-AI-Project
+              </a>
+              o consulta el
+              <a href="/eon-paper.pdf" target="_blank" rel="noopener noreferrer" class="inline-link">
+                paper técnico PDF
+              </a>.
+            </div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-header">
+            <span>GUÍA DE HIPERPARÁMETROS</span>
+            <i class="fa-solid fa-gears"></i>
+          </div>
+
+          <div class="info-section">
+            <div class="info-question">
+              <i class="fa-solid fa-circle-info"></i> Radio Espectral (Spectral Radius · ρ)
+            </div>
+            <div class="info-answer">
+              Controla el eigenvalor máximo del reservorio. Valores cercanos a 1.0 maximizan la memoria temporal (borde del caos); valores menores a 0.6 estabilizan la red con memoria más corta.
+            </div>
+          </div>
+
+          <div class="info-section">
+            <div class="info-question">
+              <i class="fa-solid fa-circle-info"></i> Tasa de Fuga (Leak Rate · α)
+            </div>
+            <div class="info-answer">
+              Controla cuánto del estado anterior se conserva en cada paso. Valores bajos (ej. 0.1) favorecen señales lentas con alta inercia; valores altos (ej. 0.8–1.0) responden instantáneamente a cambios bruscos.
+            </div>
+          </div>
+
+          <div class="info-section">
+            <div class="info-question">
+              <i class="fa-solid fa-circle-info"></i> Temperatura y Top-P
+            </div>
+            <div class="info-answer">
+              Hiperparámetros de muestreo de TinyLMv2. La <strong>Temperatura</strong> regula la aleatoriedad en la selección de tokens y <strong>Top-P</strong> limita el conjunto acumulado de candidatos probables.
+            </div>
+          </div>
         </div>
       </div>
 
       <!-- View: Profile (Senselab ID) -->
-      <div id="profileView" style="display: none;">
+      <div id="profileView" style="display: none">
         <!-- Logged Out Screen -->
-        <div id="ssoLoginScreen" class="panel" style="max-width: 480px; margin: 4rem auto;">
-          <div class="panel-header" style="justify-content: center; border-bottom: none; margin-bottom: 1rem;">
-            <div style="text-align: center;">
-              <i class="fa-solid fa-shield-halved text-accent" style="font-size: 2.5rem; margin-bottom: 1rem; text-shadow: 0 0 15px rgba(89, 159, 255, 0.4);"></i>
-              <h2 style="font-family: var(--font-display); font-size: 1.3rem; color: #fff;">SENSELAB ID</h2>
-              <p style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 0.5rem;">Inicio de Sesión Centralizado</p>
-            </div>
+        <div id="ssoLoginScreen" class="panel sso-login-panel">
+          <div class="sso-login-header">
+            <i class="fa-solid fa-shield-halved text-accent sso-shield-icon"></i>
+            <h2>SENSELAB ID</h2>
+            <p>Inicio de Sesión Centralizado · Core API v6.1.0</p>
           </div>
-          
-          <form id="ssoLoginForm" style="display: flex; flex-direction: column; gap: 1.2rem;">
-            <div style="display: flex; flex-direction: column; gap: 0.4rem;">
-              <label class="stat-label" style="font-size: 0.7rem;">Correo Electrónico</label>
-              <input type="email" id="sso-email" required placeholder="tu@empresa.com" style="width: 100%; padding: 0.75rem; background: rgba(10, 14, 26, 0.6); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; outline: none; font-size: 0.85rem; transition: border-color 0.2s;">
+
+          <!-- OAuth Providers -->
+          <div class="sso-oauth-group">
+            <button type="button" id="ssoGoogleBtn" class="sso-oauth-btn">
+              <i class="fa-brands fa-google"></i>
+              <span>Continuar con Google</span>
+            </button>
+            <button type="button" id="ssoAppleBtn" class="sso-oauth-btn">
+              <i class="fa-brands fa-apple"></i>
+              <span>Continuar con Apple</span>
+            </button>
+          </div>
+
+          <div class="sso-divider">
+            <span>o inicia con tu correo</span>
+          </div>
+
+          <div id="ssoAuthError" class="sso-error-box" role="alert" style="display: none"></div>
+
+          <!-- Email / Password Form -->
+          <form id="ssoLoginForm" class="sso-form">
+            <div class="sso-field">
+              <label for="sso-email" class="stat-label">Correo Electrónico</label>
+              <input
+                type="email"
+                id="sso-email"
+                name="email"
+                autocomplete="email"
+                required
+                placeholder="tu@empresa.com"
+                class="sso-input"
+              />
             </div>
-            <div style="display: flex; flex-direction: column; gap: 0.4rem;">
-              <label class="stat-label" style="font-size: 0.7rem;">Contraseña</label>
-              <input type="password" id="sso-password" required placeholder="••••••••" style="width: 100%; padding: 0.75rem; background: rgba(10, 14, 26, 0.6); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; outline: none; font-size: 0.85rem; transition: border-color 0.2s;">
+
+            <div class="sso-field">
+              <label for="sso-password" class="stat-label">Contraseña</label>
+              <div class="sso-password-wrap">
+                <input
+                  type="password"
+                  id="sso-password"
+                  name="password"
+                  autocomplete="current-password"
+                  required
+                  placeholder="••••••••"
+                  class="sso-input sso-input-password"
+                />
+                <button
+                  type="button"
+                  id="ssoTogglePassword"
+                  class="sso-toggle-pwd"
+                  aria-label="Mostrar contraseña"
+                >
+                  <i class="fa-regular fa-eye"></i>
+                </button>
+              </div>
             </div>
-            <button type="submit" class="send-btn" style="width: 100%; padding: 0.85rem; margin-top: 0.5rem; display: flex; align-items: center; justify-content: center; gap: 0.5rem; border: none;">
-              <i class="fa-solid fa-right-to-bracket"></i> Conectarse con SSO
+
+            <button type="submit" id="ssoSubmitBtn" class="send-btn sso-submit-btn">
+              <i class="fa-solid fa-right-to-bracket"></i> Iniciar Sesión con Senselab ID
+            </button>
+
+            <p class="sso-register-hint">
+              ¿No tienes cuenta?
+              <a
+                href="https://scisenselab.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-link"
+              >
+                Créala gratis en scisenselab.com
+              </a>
+            </p>
+          </form>
+
+          <!-- MFA 2FA Challenge Form -->
+          <form id="ssoMfaForm" class="sso-form" style="display: none">
+            <div class="sso-field">
+              <label for="sso-mfa-code" class="stat-label">Código de Verificación 2FA (6 dígitos)</label>
+              <input
+                type="text"
+                id="sso-mfa-code"
+                name="one-time-code"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                maxlength="6"
+                pattern="[0-9]{6}"
+                required
+                placeholder="000000"
+                class="sso-input sso-mfa-input"
+              />
+            </div>
+
+            <button type="submit" id="ssoMfaSubmitBtn" class="send-btn sso-submit-btn">
+              <i class="fa-solid fa-shield-check"></i> Verificar Código 2FA
+            </button>
+
+            <button type="button" id="ssoMfaCancelBtn" class="action-btn outlined-btn">
+              Volver al inicio de sesión
             </button>
           </form>
         </div>
 
         <!-- Logged In Screen -->
-        <div id="ssoProfileScreen" style="display: none;">
+        <div id="ssoProfileScreen" style="display: none">
           <div class="panel">
             <div class="panel-header">
               <span>TU PERFIL UNIFICADO SENSELAB ID</span>
               <i class="fa-solid fa-id-card text-accent"></i>
             </div>
-            
+
             <div class="profile-user-card">
-              <div style="width: 70px; height: 70px; border-radius: 50%; background: var(--accent-dim); border: 2px solid var(--accent); display: flex; align-items: center; justify-content: center; font-size: 2rem; color: var(--accent);">
+              <div class="profile-avatar-lg">
                 <i class="fa-solid fa-user-astronaut"></i>
               </div>
-              <div style="flex: 1;">
-                <h3 id="profile-name" style="font-family: var(--font-sans); font-size: 1.15rem; font-weight: 700; color: #fff;">...</h3>
-                <p id="profile-email" style="font-family: var(--font-mono); font-size: 0.8rem; color: var(--text-secondary); margin-top: 0.25rem;">...</p>
-                <div style="display: flex; gap: 0.5rem; margin-top: 0.5rem;">
+              <div class="profile-identity">
+                <h3 id="profile-name">...</h3>
+                <p id="profile-email">...</p>
+                <div class="profile-badges">
                   <span id="profile-plan-badge" class="tenant-badge">...</span>
-                  <span id="profile-tenant-badge" class="tenant-badge" style="background: rgba(255,255,255,0.05); color: var(--text-secondary);">...</span>
+                  <span id="profile-tenant-badge" class="tenant-badge tenant-badge-muted">...</span>
                 </div>
               </div>
             </div>
 
-            <div class="stat-grid" style="margin-bottom: 2rem;">
+            <div class="stat-grid profile-stat-grid">
               <div class="stat-card">
                 <div class="stat-label">Compañía</div>
-                <div class="stat-value" id="profile-company" style="font-size: 0.95rem; font-family: var(--font-sans); font-weight: 600;">...</div>
+                <div class="stat-value profile-stat-val" id="profile-company">...</div>
               </div>
               <div class="stat-card">
                 <div class="stat-label">Estado de Cuenta</div>
-                <div class="stat-value text-success" style="font-size: 0.95rem; font-family: var(--font-sans); font-weight: 600;">
+                <div class="stat-value text-success profile-stat-val">
                   <i class="fa-solid fa-circle-check"></i> Activo
                 </div>
               </div>
               <div class="stat-card">
                 <div class="stat-label">MFA / 2FA</div>
-                <div class="stat-value highlight" id="profile-mfa" style="font-size: 0.95rem; font-family: var(--font-sans); font-weight: 600;">...</div>
+                <div class="stat-value highlight profile-stat-val" id="profile-mfa">...</div>
               </div>
-            </div>
-
-            <!-- Token Usage Section -->
-            <div style="margin-bottom: 2rem;">
-              <div style="display: flex; justify-content: space-between; margin-bottom: 0.5rem;">
-                <span class="stat-label" style="margin-bottom: 0;">Consumo de Tokens IA Mensual</span>
-                <span class="stat-value" id="profile-token-usage-txt" style="font-size: 0.8rem;">0 / 0</span>
-              </div>
-              <div class="alchemy-progress" style="height: 8px; margin-bottom: 0.25rem;">
-                <div class="alchemy-progress-bar" id="profile-token-progress" style="width: 0%;"></div>
-              </div>
-              <small id="profile-token-desc">Uso de tokens en la consola Eón</small>
             </div>
 
             <!-- SSO Integration Log -->
-            <div style="background: rgba(0,0,0,0.2); border: 1px solid var(--border); border-radius: 8px; padding: 1.25rem; margin-bottom: 2rem;">
-              <div class="stat-label" style="margin-bottom: 0.75rem;">Sincronización del Ecosistema (.scisenselab.com)</div>
-              <div style="display: flex; flex-direction: column; gap: 0.5rem; font-size: 0.72rem; font-family: var(--font-mono); color: var(--text-secondary);">
-                <div style="display: flex; justify-content: space-between;">
+            <div class="sso-sync-box">
+              <div class="stat-label">Sincronización del Ecosistema (.scisenselab.com)</div>
+              <div class="sso-sync-rows">
+                <div class="sso-kv-row">
                   <span>Cookie senselab_session_token:</span>
-                  <span id="profile-cookie-token" style="color: var(--success);">Presente</span>
+                  <span id="profile-cookie-token" class="text-success">Sincronizado</span>
                 </div>
-                <div style="display: flex; justify-content: space-between;">
+                <div class="sso-kv-row">
                   <span>Single Sign-On (Wildcard):</span>
-                  <span style="color: var(--success); font-weight: 600;"><i class="fa-solid fa-shield-halved"></i> Activo</span>
+                  <span class="text-success">
+                    <i class="fa-solid fa-shield-halved"></i> Activo
+                  </span>
                 </div>
-                <div style="display: flex; justify-content: space-between;">
-                  <span>BroadcastChannel Sync:</span>
-                  <span style="color: var(--accent);">Escuchando en puerto 80/443</span>
+                <div class="sso-kv-row">
+                  <span>Core API Endpoint:</span>
+                  <span class="text-accent">api.scisenselab.com (v6.1.0)</span>
                 </div>
               </div>
             </div>
 
             <div class="profile-actions">
-              <button id="profileLogoutBtn" class="action-btn" style="flex: 1; padding: 0.8rem; background: rgba(239, 68, 68, 0.1); border: 1px solid rgba(239, 68, 68, 0.3); color: var(--danger); border-radius: 8px;">
-                <i class="fa-solid fa-right-from-bracket" style="margin-right: 0.5rem;"></i> Cerrar Sesión
+              <button type="button" id="profileLogoutBtn" class="action-btn danger-btn">
+                <i class="fa-solid fa-right-from-bracket"></i> Cerrar Sesión
               </button>
-              <button id="ssoSyncBtn" class="send-btn" style="flex: 1; padding: 0.8rem; border: none; display: flex; align-items: center; justify-content: center; gap: 0.5rem;">
+              <button type="button" id="ssoSyncBtn" class="send-btn flex-1-btn">
                 <i class="fa-solid fa-rotate"></i> Sincronizar Ahora
               </button>
             </div>
@@ -872,13 +1152,22 @@
         </div>
       </div>
 
-        <footer class="app-footer">
-            <a href="https://scisenselab.com" target="_blank">SciSenselab.com</a>
-        </footer>
-
+      <footer class="app-footer">
+        <a href="https://scisenselab.com" target="_blank" rel="noopener noreferrer">
+          SciSenselab.com
+        </a>
+        <span> · </span>
+        <a href="/dashboard">Dashboard v2.0</a>
+        <span> · </span>
+        <a href="/eon-paper.pdf" target="_blank" rel="noopener noreferrer">Paper Científico</a>
+      </footer>
     </main>
 
-    <!-- Scripts -->
+    <!-- Toast Notifications Container -->
+    <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+    <!-- Scripts (api.js must load before alchemy.js and app.js) -->
+    <script src="js/api.js"></script>
     <script src="js/aeon.js"></script>
     <script src="js/dream.js"></script>
     <script src="js/alchemy.js"></script>

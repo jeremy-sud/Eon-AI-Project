@@ -332,7 +332,7 @@ class AeonBirth:
             # Cargar matrices con manejo de errores
             try:
                 data = np.load(state_path_npz)
-            except Exception as e:
+            except (OSError, ValueError, EOFError, KeyError) as e:
                 raise ValueError(f"Error cargando estado de {name}: {e}")
             
             # Validar que el archivo contiene los campos esperados

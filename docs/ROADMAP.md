@@ -1,8 +1,8 @@
 # 🗺️ Eón AI: Roadmap de Ingeniería y Fundamentos Matemáticos (v2.5 – v3.5)
 
-**Versión:** 2.5.0  
-**Fecha de actualización:** 2026-12-27  
-**Estado:** Fase 13 Completada / Fase 14 en curso  
+**Versión:** 2.6.0  
+**Fecha de actualización:** 2026-12-28  
+**Estado:** Fase 13 Completada (Python & C99) · Fases 14, 15 y 16 (núcleo software, C99, Edge Mesh, `eon2c` y co-simulación 0-LSB) Implementadas · Pendiente validación en silicio HIL / MLCommons / RTOS  
 **Autores:** SenseLab — Equipo de Arquitectura e Investigación Edge AI  
 
 ---
@@ -54,10 +54,11 @@ Este roadmap establece la ruta de evolución técnica para transformar a Eón en
   - Autocorrelación exacta $O(N \log N)$ vía FFT Wiener-Khinchin con interpolación sub-muestra de $\tau_{\text{corr}}$ y acoplamiento $\alpha_{\text{opt}} = 1 - \exp(-\Delta t / \tau_{\text{corr}})$.
 * **Implementación:** `phase1-foundations/python/esn/memory_tuner.py`.
 
-### 13.3 Recursive Least Squares (RLS) con Factorización U-D y Anti-Windup `[COMPLETADO]`
+### 13.3 Recursive Least Squares (RLS) con Factorización U-D y Olvido Direccional `[COMPLETADO — PYTHON & C99]`
 * **Fundamento Matemático:**
-  - Factorización $P(t) = U(t) D(t) U(t)^T$ (Bierman-Thornton) vectorizada en NumPy con acotamiento anti-windup $D_j \in [d_{\min}, d_{\max}]$, garantizando $P(t) \succ 0$ incluso en períodos prolongados de baja excitación.
-* **Implementación:** `phase1-foundations/python/learning/ud_rls.py` integrada por defecto en `phase1-foundations/python/esn/streaming_esn.py`.
+  - Factorización $P(t) = U(t) D(t) U(t)^T$ (Bierman-Thornton) vectorizada en NumPy con acotamiento anti-windup $D_j \in [d_{\min}, d_{\max}]$, garantizando $P(t) \succ 0$ indefinidamente.
+  - Puerto C99 sin `malloc` con **olvido direccional** (Cao & Schwartz): $\beta_{\text{eff}, j} = 1 - (1-\beta)\frac{f_j v_j}{f_j v_j + \varepsilon} \in [\beta, 1]$, eliminando el *covariance windup* en el espacio nulo de señales de bajo rango.
+* **Implementación:** `phase1-foundations/python/learning/ud_rls.py` (`StreamingESN`) y `phase2-core/libAeon/libAeon_rls_ud.{h,c}` (verificado 5,000 pasos + deriva en `test_roadmap_c.c`).
 
 ### 13.4 Reservoirs Ortogonales y Simplécticos `[COMPLETADO]`
 * **Problema:** Los reservoirs generados con pesos gaussianos aleatorios tienen una distribución de eigenvalores en el plano complejo con alta varianza, provocando modos resonantes espurios y amortiguamiento desbalanceado.
@@ -99,107 +100,70 @@ Este roadmap establece la ruta de evolución técnica para transformar a Eón en
 
 ---
 
-## ⚡ Fase 14 (v2.6): Aceleración DSP Hardware y Optimización SIMD
+## ⚡ Fase 14 (v2.6): Aceleración DSP Hardware y Optimización SIMD `[SOFTWARE & C99 COMPLETADO — PENDIENTE HIL SILICIO]`
 
-### 14.1 Vectorización CMSIS-DSP para ARM Cortex-M4/M7/M33
-* **Problema:** La multiplicación matriz-vector en C plano compila a instrucciones escalares convencionales, desperdiciando las unidades SIMD de 32 bits presentes en ARM Cortex-M.
-* **Implementación:**
-  - Uso de directivas intrínsecas de CMSIS-DSP:
-    - `arm_dot_prod_q15()` / `arm_mat_vec_mult_q15()` para el update del reservoir:
-      $$x_i(t) = (1-\alpha) x_i(t-1) + \alpha \cdot \text{tanh\_q15}\left( \text{dot\_q15}(W_{in, i}, u) + \text{sparse\_dot\_q15}(W_i, x) \right)$$
-    - Uso de instrucciones de hardware de ciclo único `__SMLAD` (Dual 16-bit Signed Multiply with 32-bit Accumulate).
+### 14.1 Vectorización CMSIS-DSP para ARM Cortex-M4/M7/M33 `[HOOK C99 IMPLEMENTADO — PENDIENTE BENCHMARK STM32F4]`
+* **Implementación Realizada:** Hook nativo `#ifdef AEON_USE_CMSIS_DSP` (`arm_dot_prod_q15` / SIMD `__SMLAD`) con fallback escalar C99 bit-exacto en `phase2-core/libAeon/libAeon_bfp.{h,c}` (`aeon_bfp_dot_q14`).
 * **Impacto Energético Proyectado ($N=50$ denso @ 80 MHz, 50 mW):**
   | Plataforma | Implementación | Latencia ($N=50$) | Energía / Inferencia |
   |------------|----------------|-------------------|----------------------|
   | Cortex-M4F @ 80MHz | C genérico actual | 31.9 µs | 1.60 µJ |
   | Cortex-M4F @ 80MHz | **CMSIS-DSP SIMD** | **8.4 µs** (3.8× más rápido) | **0.42 µJ** (3.8× ahorro) |
-* **Criterio de Aceptación:** Inferencia sub-10 µs en STM32F401 / Due.
+* **Pendiente:** Validación con placa física STM32F401 / Cortex-M4F y paquete CMSIS-DSP oficial.
 
-### 14.2 Instrucciones Vectoriales para ESP32-S3 (ESP-DSP PIE)
+### 14.2 Instrucciones Vectoriales para ESP32-S3 (ESP-DSP PIE) `[PENDIENTE HARDWARE ESP32-S3]`
 * **Problema:** El ESP32-S3 dispone de extensiones vectoriales de punto fijo (PIE - Processor Instruction Extension), pero `AeonESP32.h` opera con aritmética escalar estándar.
-* **Implementación:**
-  - Integrar `dsps_dotprod_s16()` y aceleración por tabla para la función $\tanh$ no lineal.
-  - Soporte de doble núcleo: Núcleo 0 para sensor stream y radio LoRa/WiFi; Núcleo 1 dedicado exclusivamente al reservoir update en tiempo real estricto.
+* **Implementación Prevista:** Integrar `dsps_dotprod_s16()` y arquitectura de doble núcleo dedicada en hardware ESP32-S3 físico.
 * **Criterio de Aceptación:** Tasa de procesamiento sostenida $> 50,000$ inferencias/segundo en ESP32-S3 a 240 MHz.
 
-### 14.3 Aritmética Block Floating Point (BFP Q15 / Q4.12)
-* **Problema:** El formato fijo Q8.8 asigna 8 bits a la parte entera, cuando las activaciones $\tanh(x)$ están estrictamente confinadas en el intervalo $[-1.0, 1.0]$. Esto desperdicia resolución útil.
+### 14.3 Aritmética Block Floating Point (BFP Q1.14) `[COMPLETADO]`
 * **Fundamento Matemático:**
-  - Adopción de Q1.14 o Q0.15 para el vector de estados $x(t) \in [-1, 1]$.
-  - Exponente de bloque común compartido para las entradas $u(t)$ y los pesos de entrada $W_{in}$, eliminando overflows sin sacrificar precisión.
-* **Criterio de Aceptación:** Reducción del error de cuantización MSE de $0.009$ (Q8.8) a $< 0.0008$ (Q1.14), aproximándose al 98% de la precisión de float64.
+  - Estados y pesos recurrentes en punto fijo **Q1.14** (resolución $6.1\times 10^{-5}$, 64× más fina que Q8.8 con idéntico tamaño `int16_t`).
+  - Exponentes de bloque compartidos (`in_block_exp`, `out_block_exp`) elegidos óptimamente por potencia de 2 tras Cholesky *in-place*.
+  - Activación `aeon_bfp_tanh_q14`: Padé [5/4] + reducción exacta de rango $\tanh(2z) = \frac{2t}{1+t^2}$ con error máximo medido **`0.000043` (< 0.71 LSB en todo $\mathbb{R}$)** y cero overflow `int64_t`.
+* **Implementación y Verificación:** `phase2-core/libAeon/libAeon_bfp.{h,c}` y `phase2-core/tests/test_roadmap_c.c` — **MSE `0.000001` vs Q8.8 `0.000014` (14× mejor) en 1,236 B RAM**.
 
-### 14.4 Despertar por Evento Neuromórfico (Zero-Power Event Gating)
-* **Problema:** Muestrear el sensor y ejecutar el ciclo ESN a frecuencia fija gasta batería en períodos donde la señal no contiene variaciones relevantes.
-* **Implementación:**
-  - Interrupción de hardware por umbral dinámico o filtro de derivada analógica de ultrabajo consumo ($< 1$ µA).
-  - Solo cuando la variación $\|\Delta u\| > \epsilon$, el microcontrolador sale de Deep Sleep, actualiza los transitorios del reservoir y genera predicciones.
-* **Impacto en Vida Útil:**
-  - En monitorización de fallos estructurales o vibración de maquinaria industrial: extensión de vida de batería CR2032 de **760 días a > 5 años**.
+### 14.4 Despertar por Evento Neuromórfico (Event-Driven Gating) `[COMPLETADO EN C99 & PYTHON — PENDIENTE INTERRUPT HARDWARE]`
+* **Implementación Realizada:** Compuerta neuromórfica con histéresis y latido anti-deriva (`aeon_event_gate_t` en `libAeon_bfp.{h,c}` y `NeuromorphicEventGate` en `phase1-foundations/python/esn/event_gate.py`).
+* **Resultados Verificados:** En señales con ráfagas dispersas, **duty cycle `7.1% – 7.8%`** y **ahorro de cómputo de `92.1% – 92.9%`**, extendiendo la autonomía modelada de una CR2032 de `129.5 d → 447.0 d` (3.45×). Pendiente cableado a interrupción analógica externa en placa física.
 
 ---
 
-## 📡 Fase 15 (v2.7): Edge Mesh Distribuido, Sincronización y OTA Seguro
+## 📡 Fase 15 (v2.7): Edge Mesh Distribuido, Sincronización y OTA Seguro `[COMPLETADO EN PYTHON & C99 — PENDIENTE DESPLIEGUE ESP32/LORA FÍSICO]`
 
-### 15.1 Compresión Diferencial Delta-RLE para LoRa
-* **Problema:** Transmitir los 21 bytes del vector 1-Bit completo en cada evento de sincronización es redundante si solo una pequeña fracción de neuronas cambió de signo.
-* **Fundamento Matemático:**
-  - Vector de cambio binario: $\Delta b(t) = b(t) \oplus b(t-1)$, donde $b(t) = \text{sign}(W_{out}(t))$.
-  - Codificación por longitud de series (Run-Length Encoding - RLE) de los ceros entre cambios de signo.
-* **Eficiencia de Transmisión:**
-  | Tasa de cambio de pesos | Tamaño Payload | Tiempo de aire (SF10) | Energía LoRa TX |
-  |-------------------------|----------------|-----------------------|-----------------|
-  | Estándar 1-Bit (100%)   | 21 bytes       | 51.0 ms               | 4.33 mJ         |
-  | Delta $\le 10\%$ cambios| **4 – 6 bytes**| **25.6 ms** (2×)      | **2.17 mJ** (2×)|
-* **Criterio de Aceptación:** Aumento de la autonomía de batería de un nodo sensor con LoRa activo (1 sync/min) de 6.5 días a **> 18 días** con una única batería CR2032.
+### 15.1 Compresión Diferencial Delta-RLE para LoRa `[COMPLETADO — PYTHON & C99 BIT-EXACTO]`
+* **Fundamento Matemático:** Máscara XOR $\Delta b(t) = b(t) \oplus b(t-1)$ codificada con gaps LEB128 (`DELTA_MODE_RLE = 0x01`) y fallback automático sin pérdida (`DELTA_MODE_RAW = 0x00`).
+* **Implementación y Verificación:** `phase6-collective/protocol_1bit.py` (`encode_delta_rle_packet`, `PACKET_TYPES['DELTA_SYNC'] = 6`) y `phase6-collective/src/quantization.{h,c}` (`encode_delta_rle_1bit`, `decode_delta_rle_1bit`). Verificada interoperabilidad bit-a-bit Python↔C (`test_edge_mesh_roadmap.py`): **2 B payload** para 0 flips y **5–6 B payload** para 3% de deriva (vs 13–16 B 1-bit completo).
 
-### 15.2 Federated Averaging Descentralizado (Decentralized FedAvg) sobre Consenso 1-Bit
-* **Problema:** Las arquitecturas federadas convencionales requieren un servidor central agregador (star topology), punto único de fallo en entornos de campo (agricultura, minería, rescate).
-* **Fundamento Matemático:**
-  - Promediado descentralizado por consenso de vecindad de grafos $G=(V, E)$:
-    $$W_{\text{out}, i}^{(t+1)} = W_{\text{out}, i}^{(t)} + \gamma \sum_{j \in \mathcal{N}_i} a_{ij} \left( \mathcal{Q}^{-1}(b_j) - W_{\text{out}, i}^{(t)} \right)$$
-  - Operador de des-cuantización probabilística basado en la señal de signo recibida $b_j \in \{-1, +1\}^N$.
-* **Implementación:**
-  - Protocolo P2P mesh en `phase6-collective/mesh_consensus.py` y soporte en `phase4-hardware/esp32/examples/Mesh_FedAvg.ino`.
-* **Criterio de Aceptación:** Convergencia del error global del enjambre al error del modelo centralizado con un error relativo $< 8\%$ tras 20 rondas de difusión ad-hoc.
+### 15.2 Federated Averaging Descentralizado (Decentralized FedAvg) sobre Consenso 1-Bit `[COMPLETADO EN PYTHON]`
+* **Fundamento Matemático:** Pesos doblemente estocásticos simétricos de Metropolis-Hastings $a_{ij} = \frac{1}{1 + \max(\deg(i), \deg(j))}$ sobre grafos conexos (`ring`, `complete`, `small_world`, `random_geometric`) con cuantización 1-bit óptima $L_1$, Error-Feedback (EF21) y dominancia estricta Delta-RLE.
+* **Implementación y Verificación:** `phase6-collective/mesh_consensus.py` (`DecentralizedFedAvgMesh`). Convergencia verificada con **>90%–100% reducción de desacuerdo** sin servidor central y **100% rechazo de paquetes bizantinos forjados** cuando se habilita Ed25519. Pendiente sketch Arduino/ESP32 en hardware físico.
 
-### 15.3 Integridad Criptográfica y OTA Blindado (Ed25519)
-* **Problema:** En redes IoT inalámbricas, la difusión OTA y la recepción de pesos externos son vulnerables a inyección de código malicioso o alteración de modelos (*data poisoning*).
-* **Implementación:**
-  - Micro-librería de firma criptográfica de curva elíptica Ed25519 (Monocypher o micro-ecc, footprint $< 2$ KB ROM).
-  - Cada actualización OTA `.bin` y cada paquete de pesos LoRa contiene una firma de 64 bytes generada con clave privada del laboratorio SenseLab.
-  - Verificación en hardware antes de conmutar el bootloader hacia la partición `app1` o escribir en la memoria NVS.
-* **Criterio de Aceptación:** Rechazo verificado del 100% de paquetes corruptos o firmados con claves ilegítimas sin impacto medible en latencia de inferencia.
+### 15.3 Integridad Criptográfica y OTA Blindado (Ed25519) `[COMPLETADO EN PYTHON]`
+* **Implementación Realizada:** `phase6-collective/crypto_auth.py` (`Ed25519KeyPair`, `Ed25519Authenticator`, `PeerTrustStore` con sobres autenticados `b"ES1"` y `OTAFirmwareSigner` con digest SHA-256 + firma Ed25519 de 64 B).
+* **Resultados Verificados:** Firma en **`97 µs`**, verificación en **`257 µs`**, 100% rechazo de corrupción de 1 bit, adulteración de manifiesto o claves revocadas. Pendiente port Monocypher en bootloader ESP32.
 
-### 15.4 Adaptative Data Rate (ADR) para LoRa
-* **Implementación:**
-  - Ajuste dinámico de Spreading Factor ($SF7$ a $SF12$), Bandwidth y Potencia de Transmisión ($2$ dBm a $20$ dBm) evaluando el SNR y RSSI de los acuses de recibo (ACK).
-  - Maximización del ahorro energético cuando el nodo está próximo al gateway o a otros nodos repetidores.
+### 15.4 Adaptive Data Rate (ADR) para LoRa `[COMPLETADO]`
+* **Implementación Realizada:** `phase6-collective/lora_adr.py` (`LoRaADRController`, cálculo exacto de Time-on-Air Semtech AN1200.22, cumplimiento EU868 1% duty cycle y modelo energético SX1262 @ 3.3 V).
+* **Resultados Verificados:** Optimización automática SF11 full 1-bit (`164.30 mJ`) → SF7 Delta-RLE (`4.11 mJ`), logrando **40.0× menor energía TX** con recuperación automática ante pérdidas de ACK.
 
 ---
 
-## 🛠️ Fase 16 (v3.0): Tooling de Producción, Interoperabilidad y Certificación
+## 🛠️ Fase 16 (v3.0): Tooling de Producción, Interoperabilidad y Certificación `[16.1 y 16.2 COMPLETADOS]`
 
-### 16.1 Compilador `eon2c` — Zero-Dependency AOT C Generator
-* **Objetivo:** Permitir que investigadores entrenen y calibren modelos Eón en Python, y con un único comando exporten un código C99 puro, estático y autocontenido listo para compilar con GCC/Clang/IAR/Keil.
-* **Flujo de Trabajo:**
-  ```bash
-  python -m eon.compiler --model trained_model.npz --target cortex-m4 --precision q15 --output model_deploy/
-  ```
-* **Características del Código C Generado:**
-  - Sin dependencias externas (cero `malloc`, cero llamadas a librerías dinámicas).
-  - Matrices $W$ y $W_{in}$ alojadas como arrays constantes `const int16_t[]` en Flash (Flash ROM zero RAM footprint).
-  - Solo el vector de estados $x(t)$ y $W_{out}$ consumen SRAM ($< 250$ bytes para $N=50$).
-* **Criterio de Aceptación:** Compilación limpia con `-Wall -Wextra -pedantic` en GCC para ARM y AVR.
+### 16.1 Compilador `eon2c` — Zero-Dependency AOT C99 Generator `[COMPLETADO]`
+* **Implementación Realizada:** `phase1-foundations/python/compiler/eon2c.py` (`Eon2CCompiler`, `export_esn_to_c` y CLI `python3 -m compiler.eon2c`).
+* **Características Verificadas:**
+  - Cero dependencias externas (solo `<stdint.h>` y `<stddef.h>`, sin `<math.h>` ni `malloc`).
+  - `W_in`, `W_reservoir` (CSR disperso) y `W_out` emitidos como `static const int16_t` en Flash ROM (`.rodata`).
+  - SRAM persistente mínima: **`64 bytes`** para $N=32$ (`int16_t state[32]`), Flash ROM **`3.18 KB`**.
+  - Compilación limpia verificada con **`gcc -Wall -Wextra -Werror -pedantic -std=c99 -O2`**.
 
-### 16.2 Harness de Co-Simulación Bit-Exact (Python ↔ C)
-* **Problema:** Las discrepancias entre los cálculos de punto flotante de Python y la aritmética entera de los microcontroladores complican la validación de modelos en producción.
-* **Implementación:**
-  - Emulador en Python `phase1-foundations/python/esn/bit_exact_simulator.py` que modela el truncamiento bit a bit, overflows de 16/32 bits y tablas de $\tanh$ idénticas al firmware C.
-  - Validación automatizada en CI/CD: para cada commit, se corre una suite que compara el output de Python contra el binario C compilado ejecutado en emulador QEMU ARM Cortex-M.
-* **Criterio de Aceptación:** Discrepancia matemática estricta: $\max |y_{\text{python}} - y_{\text{C}}| = 0$ LSBs.
+### 16.2 Harness de Co-Simulación Bit-Exact (Python ↔ C99) `[COMPLETADO PYTHON ↔ GCC C99 — PENDIENTE CI QEMU ARM]`
+* **Implementación Realizada:** `phase1-foundations/python/esn/bit_exact_simulator.py` (`BitExactESNSimulator` en Q8.8 y Q1.14) y suite automatizada `phase1-foundations/python/tests/test_eon2c_and_bit_exact.py`.
+* **Garantía Verificada:** Discrepancia estricta de **0 LSB** (`max |y_py - y_c| == 0`) entre Python y el binario C99 compilado tanto en Q8.8 como en Q1.14 leaky multi-entrada/multi-salida, con MSE vs float64 de **`2.20e-8`** en Q1.14. Pendiente pipeline CI sobre QEMU ARM Cortex-M.
 
-### 16.3 Suite de Certificación TinyML Perf / MLCommons
+### 16.3 Suite de Certificación TinyML Perf / MLCommons `[PENDIENTE]`
 * **Objetivo:** Medición estandarizada y auditable del rendimiento de Eón frente a los líderes del sector (TFLite Micro, CMSIS-NN, Edge Impulse).
 * **Benchmarks a Certificar:**
   1. **Predicción de Series Temporales Caóticas (Mackey-Glass Benchmark)**: Métricas de MSE, latencia por muestra y energía por inferencia.
@@ -207,7 +171,7 @@ Este roadmap establece la ruta de evolución técnica para transformar a Eón en
   3. **Bioseñales ECG (MIT-BIH Arrhythmia Database)**: Detección en tiempo real con $< 2$ KB de RAM.
 * **Criterio de Aceptación:** Publicación de resultados auditables en el repositorio oficial y documentación comparativa.
 
-### 16.4 Bindings para Zephyr RTOS y MicroPython
+### 16.4 Bindings para Zephyr RTOS y MicroPython `[PENDIENTE]`
 * **Implementación:**
   - Driver nativo para Zephyr RTOS (`zephyr/modules/eon_ai`), facilitando integración en proyectos automotrices e industriales basados en RTOS estándar.
   - Módulo C para MicroPython / CircuitPython para prototipado rápido en placas RP2040, ESP32 y nRF52840.

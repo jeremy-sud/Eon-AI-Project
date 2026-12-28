@@ -579,6 +579,34 @@ Para eliminar la pérdida de positividad de la covarianza y el retardo de fase e
   $$C_t = \frac{P_{t|t}}{P_{t+1|t}}, \qquad \hat{x}_{t|T} = \hat{x}_{t|t} + C_t \left(\hat{x}_{t+1|T} - \hat{x}_{t|t}\right)$$
   Proporciona la estimación MMSE de fase cero sobre bloques de sensor.
 
+### 11.6 Block Floating Point Q1.14 y `tanh` con Reducción de Rango (`libAeon_bfp.c`, `eon2c.py`)
+
+Dado que las activaciones del reservorio satisfacen $x_i(t) \in [-1, 1]$, representar estados en **Q1.14** ($S = 2^{14} = 16{,}384$, resolución $1\text{ LSB} = 6.10 \times 10^{-5}$) multiplica por **64×** la resolución de Q8.8 conservando 16 bits por parámetro. Cada matriz de pesos comparte un exponente de bloque entero $e \in [-12, 12]$ tal que $W \approx 2^e \cdot W_q / 2^{14}$, evitando saturación de $W_{\text{out}}$.
+
+Para evaluar $\tanh(x)$ en Q1.14 sin desbordamiento en `int64_t` ni llamadas a `math.h`:
+1. Reducir repetidamente por mitades $z = x / 2^k$ ($k \le 2$) hasta $|z| \le 1.5$.
+2. Evaluar Padé [5/4] en $z$ (error $< 2 \times 10^{-7} \approx 0.003\text{ LSB}$).
+3. Reconstruir exactamente $k$ veces mediante la identidad hiperbólica de ángulo doble:
+   $$\tanh(2z) = \frac{2\tanh(z)}{1 + \tanh^2(z)}$$
+Resultado verificado sobre todo $\mathbb{R}$: monotonía estricta, imparidad exacta $\tanh(-x) = -\tanh(x)$ y error máximo absoluto **$4.3 \times 10^{-5} < 0.71\text{ LSB}$**.
+
+### 11.7 U-D RLS en C99 con Olvido Direccional (`libAeon_rls_ud.c`)
+
+En señales de bajo rango (ej. sinusoides puras en un reservorio de dimensión $N$), el olvido exponencial uniforme $\beta < 1$ infla exponencialmente los autovalores de $P = U D U^T$ en el espacio nulo (*covariance windup*). El olvido direccional modula el factor por modo según la información instantánea $I_j = f_j v_j = f_j^2 D_j \ge 0$:
+$$\beta_{\text{eff}, j} = 1 - (1 - \beta)\frac{I_j}{I_j + \varepsilon} \in [\beta, 1], \qquad D_j^{\text{new}} = \operatorname{clip}\!\left(\frac{D_j \alpha_{j-1}}{\alpha_j \beta_{\text{eff}, j}},\; d_{\min},\; d_{\max}\right)$$
+Garantiza $P \succ 0$ indefinidamente, cero *windup* en modos no excitados ($I_j = 0 \implies \beta_{\text{eff}, j} = 1$) y adaptación rápida ante deriva de concepto en modos activos.
+
+### 11.8 Consenso Descentralizado Metropolis-Hastings 1-Bit y Delta-RLE (`mesh_consensus.py`, `protocol_1bit.py`)
+
+Sobre un grafo mesh conexo $G = (V, E)$ sin servidor central, los pesos de mezcla de Metropolis-Hastings:
+$$a_{ij} = \frac{1}{1 + \max(\deg(i), \deg(j))} \quad (i,j)\in E, \qquad a_{ii} = 1 - \sum_{j \in \mathcal{N}_i} a_{ij}$$
+forman una matriz simétrica doblemente estocástica ($A = A^T$, $A\mathbf{1} = \mathbf{1}$, $\lambda_2(A) < 1$). Combinados con cuantización 1-bit óptima $L_1$ ($\alpha_i^* = \frac{1}{N}\|z_i\|_1$), Error-Feedback (EF21) y compresión diferencial XOR + LEB128 (`Delta-RLE`), el consenso converge hacia la media global mientras reduce el tráfico de radio a $O(k)$ bytes cuando $k \ll N$ signos cambian entre rondas.
+
+### 11.9 Invariante de Co-Simulación Bit-Exacta (`BitExactESNSimulator` ↔ `eon2c`)
+
+Tanto el simulador Python como el código C99 generado por `eon2c` aplican las mismas operaciones enteras (`int16_t` / `int32_t` / `int64_t`), el mismo redondeo simétrico (`round_shift`) y el mismo orden CSR de acumulación, garantizando formalmente:
+$$\max_{t,\,o} \left| y_{q}^{\text{Python}}(t, o) - y_{q}^{\text{C99}}(t, o) \right| = 0\text{ LSB}$$
+
 ### 11.4 Kernel Quality (Separabilidad)
 
 Mide la capacidad del reservoir para separar entradas distintas:

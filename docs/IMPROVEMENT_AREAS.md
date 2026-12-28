@@ -54,17 +54,35 @@ Con el objetivo de ampliar la adopción y robustez del Proyecto Eón, se propone
 - 🟡 Planificado para v2.1+ (no implementado, requiere recursos de hardware y validación cruzada)
 
 ---
-# Áreas de Mejora - Proyecto Eón v2.4.0
+# Áreas de Mejora - Proyecto Eón v2.6.0
 
-## Estado: ✅ MEJORAS CRÍTICAS COMPLETADAS - 720 TESTS PASSING
+## Estado: ✅ DEUDA TÉCNICA Y ROADMAP SOFTWARE v2.6 COMPLETADOS — 761 TESTS PYTHON + SUITES C99/CMAKE/JS PASSING
 
-Este documento lista las áreas de mejora identificadas y su estado actual.
+Este documento lista las áreas de mejora identificadas y su estado histórico y actual.
 
-**Última auditoría completa:** 2026-06-13
+**Última auditoría completa:** 2026-12-28 (v2.6.0)
 
 ---
 
-## 🔴 DISCREPANCIAS ENCONTRADAS Y CORREGIDAS (Auditoría 2026-06-13)
+## ✅ Auditoría y Resolución de Deuda Técnica v2.6.0 (2026-12-28)
+
+1. **Zero Placeholders cumplido en producción:**
+   - Reemplazado `return 0.0  # Error placeholder` en `web/learning.py` (`OnlineLearner.update`) por seguimiento real de MSE a priori + actualización NLMS y solver Cholesky SPD en `get_output_weights()`.
+   - Reemplazado el benchmark placeholder de ruido aleatorio en `benchmark_full.py` por telemetría procedural real con `EgregorArtist` y ampliada la suite a 11 benchmarks integrales v2.6.
+2. **Migración 100% a `np.random.default_rng` en producción:**
+   - Eliminadas todas las ocurrencias restantes de `np.random.RandomState` y `np.random.seed()` en código de producción (`genetic_miner.py`, `seed_archaeologist.py`, `tiny_attention.py`, `tzimtzum.py`, `hebbian_tzimtzum.py`, `temperature_predictor.py`).
+3. **Excepciones específicas acotadas:**
+   - Reemplazados los bloques `except Exception:` restantes en módulos de producción (`morphing.py`, `aeon_birth.py`, `circadian.py`, `anomaly_detector.py`, `demo_prediction.py`, `ws_bridge.py`, `phase7-language/server.py`, `web/server.py`).
+4. **Implementación de Roadmap Fases 13.3(C), 14, 15 y 16 (Software & C99):**
+   - C99 U-D RLS con olvido direccional (`libAeon_rls_ud.{h,c}`), Block Floating Point Q1.14 + hook CMSIS-DSP + Event Gate (`libAeon_bfp.{h,c}`, `event_gate.py`).
+   - Edge Mesh: Delta-RLE Python↔C bit-exacto (`protocol_1bit.py`, `quantization.c`), Decentralized FedAvg P2P (`mesh_consensus.py`), Ed25519 + OTA (`crypto_auth.py`), LoRa ADR Semtech AN1200.22 (`lora_adr.py`).
+   - Compilador AOT `eon2c` (`compiler/eon2c.py`) + simulador bit-exacto (`bit_exact_simulator.py`) con discrepancia verificada de **0 LSB** frente a GCC C99 `-Wall -Wextra -Werror -pedantic -std=c99`.
+5. **Consistencia documental y física:**
+   - Corregidos los errores $1000\times$ de unidades energéticas ($\text{mJ}$ vs $\mu\text{J}$) y la licencia de Eón (Dual AGPLv3 / Comercial) en `COMPARISON_TINYML.md`, `benchmarks.md`, `MATHEMATICS.md` y `README.md`.
+
+---
+
+## 🔴 DISCREPANCIAS ENCONTRADAS Y CORREGIDAS (Histórico — Auditoría 2026-06-13)
 
 Durante la auditoría de junio 2026, se corroboraron los cambios del repositorio y la suite de pruebas:
 

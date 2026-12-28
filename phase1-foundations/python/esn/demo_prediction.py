@@ -184,7 +184,7 @@ def main():
     # Mostrar gráficos si hay display disponible
     try:
         plt.show()
-    except Exception as e:
+    except (RuntimeError, OSError, ImportError) as e:
         print(f"(Visualización no disponible - ver archivos PNG generados: {e})")
 
 

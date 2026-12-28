@@ -76,7 +76,7 @@ class SeedArchaeologist:
         self.vault = vault
         self.reservoir_size = reservoir_size
         self.sparsity = sparsity
-        self._rng = np.random.RandomState(random_state)
+        self._rng = np.random.default_rng(random_state)
 
         self._landscape: Optional[np.ndarray] = None  # shape (n, 2): [seed, score]
         self._fertile_regions: Optional[List[Tuple[int, int]]] = None
@@ -131,7 +131,7 @@ class SeedArchaeologist:
             raise ValueError("seed_range[0] debe ser < seed_range[1]")
 
         seeds = np.sort(
-            self._rng.randint(lo, hi + 1, size=n_samples)
+            self._rng.integers(lo, hi + 1, size=n_samples)
         ).tolist()
 
         t_start = time.time()

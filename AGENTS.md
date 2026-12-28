@@ -26,12 +26,12 @@ Este documento establece las reglas estrictas, invariantes matemáticos, convenc
 
 | Ruta | Lenguaje / Stack | Responsabilidad |
 |---|---|---|
-| `phase1-foundations/python/` | Python 3.10+, NumPy, SciPy | Núcleo ESN (`esn/`), álgebra lineal (`utils/`), U-D RLS (`learning/`), plasticidad (`plasticity/`), cuantización (`quantization/`), minado espectral, Kalman/RTS y anomalías (`core/`). Paquete editable `eon-py`. |
-| `phase2-core/libAeon/` | ANSI C99 (`-Wall -Wextra -O2`) | Motor ESN ultraligero (~1.3 KB SRAM) en punto fijo **Q8.8** y `float32`. Incluye Cholesky *in-place*, Padé [5/4] `tanh`, NLMS online y guardián de estabilidad. |
+| `phase1-foundations/python/` | Python 3.10+, NumPy, SciPy | Núcleo ESN (`esn/`, `bit_exact_simulator.py`, `event_gate.py`), compilador AOT `eon2c` (`compiler/`), álgebra lineal (`utils/`), U-D RLS (`learning/`), plasticidad (`plasticity/`), cuantización (`quantization/`), minado espectral, Kalman/RTS y anomalías (`core/`). Paquete editable `eon-py`. |
+| `phase2-core/libAeon/` | ANSI C99 (`-Wall -Wextra -O2`) | Motor ESN ultraligero (~1.3 KB SRAM) en **Q8.8**, **BFP Q1.14** (`libAeon_bfp.c`, hook CMSIS-DSP + Event Gate) y `float32`. Incluye Cholesky *in-place*, Padé [5/4] `tanh`, NLMS online, **U-D RLS C99 con olvido direccional** (`libAeon_rls_ud.c`) y guardián de estabilidad. |
 | `phase3-integration/` | JavaScript (UMD navegador + Node) | Motor `AeonCore` puro JS (`aeon.js`) con Cholesky `Float64`, Padé [5/4], Xorshift32 y NLMS online. |
 | `phase4-hardware/` | C++ (Arduino / ESP32 / LoRa) | Librería `Aeon` (Q8.8 estados, Q0.7 pesos de reservorio, Q1.6 `W_out`, Cholesky *in-place*) y extensión `AeonESP32` (entropía hardware, afinidad por dominio, sync 1-bit). |
 | `phase5-applications/` | C99 + Python | Aplicaciones IoT de referencia: `bio-monitor` (ECG/RR), `voice-command` (KWS 4 bandas) y `temperature_predictor.py`. |
-| `phase6-collective/` | Python + C99 + MQTT/WS | Mente colectiva, `egregore.py`, `protocol_1bit.py` (cabecera canónica 14 B Big-Endian MSB-first), `quantum_sync.py` y `src/quantization.c`. Paquete editable `eon-collective`. |
+| `phase6-collective/` | Python + C99 + MQTT/WS | Mente colectiva, `egregore.py`, `protocol_1bit.py` (cabecera 14 B MSB-first + **Delta-RLE**), `mesh_consensus.py` (FedAvg P2P), `crypto_auth.py` (Ed25519/OTA), `lora_adr.py` (Semtech AN1200.22), `quantum_sync.py` y `src/quantization.c`. Paquete editable `eon-collective`. |
 | `phase7-language/` | Python + NumPy | `TinyLMv2` (vocabulario en Trie, Gematria O(1)) y `TinyAttention` single-head causal. Paquete editable `eon-language`. |
 | `web/` | Flask + D3.js + Canvas + `aeon.js` | Servidor API REST (`server.py`), aprendizaje continuo (`learning.py`), Dashboard v2 y frontend estático (`web/static/`). Paquete editable `eon-web`. |
 | `docs/`, `paper/`, `phase8-paper/` | Markdown + LaTeX | Documentación matemática formal (`MATHEMATICS.md`), benchmarks, roadmap y papers académicos compilados. |
@@ -103,14 +103,15 @@ Antes de dar por concluida cualquier tarea, ejecutar las suites aplicables al á
 # 1. Suite Python completa (Fases 1, 6, 7 y Web)
 pytest -q phase1-foundations/python/tests phase6-collective/tests phase7-language/tests web/tests
 
-# 2. Tests matemáticos de regresión del núcleo (rápido, <1s)
-pytest -q phase1-foundations/python/tests/test_mathematical_upgrades.py
+# 2. Tests matemáticos y co-simulación bit-exacta 0-LSB (rápido, <3s)
+pytest -q phase1-foundations/python/tests/test_mathematical_upgrades.py phase1-foundations/python/tests/test_eon2c_and_bit_exact.py phase6-collective/tests/test_edge_mesh_roadmap.py
 
-# 3. Núcleo C: Makefile (test_core) + Q8.8 + Float32
+# 3. Núcleo C: Makefile (test_core + test_roadmap_c) + Q8.8 + Float32
 cd phase2-core && make test
 gcc -Wall -Wextra -O2 -std=gnu99 -DAEON_USE_FIXED_POINT=1 libAeon/test_aeon.c libAeon/libAeon.c -lm -o /tmp/test_aeon_q88 && /tmp/test_aeon_q88
 gcc -Wall -Wextra -O2 -std=gnu99 -DAEON_USE_FIXED_POINT=0 libAeon/test_aeon.c libAeon/libAeon.c -lm -o /tmp/test_aeon_f32 && /tmp/test_aeon_f32
-rm -f /tmp/test_aeon_q88 /tmp/test_aeon_f32
+gcc -Wall -Wextra -O2 -std=c99 -DAEON_USE_FIXED_POINT=0 tests/test_roadmap_c.c libAeon/libAeon.c libAeon/libAeon_rls_ud.c libAeon/libAeon_bfp.c -lm -o /tmp/test_roadmap_f32 && /tmp/test_roadmap_f32
+rm -f /tmp/test_aeon_q88 /tmp/test_aeon_f32 /tmp/test_roadmap_f32
 
 # 4. Build CMake + Verificación SHA-256 de GENESIS.json + CTest
 mkdir -p /tmp/aeon_build && cd /tmp/aeon_build && cmake "$OLDPWD/libAeon" && make && ctest --output-on-failure && rm -rf /tmp/aeon_build

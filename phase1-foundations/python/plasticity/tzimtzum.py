@@ -664,7 +664,7 @@ def demonstrate_tzimtzum():
     print()
     
     # Crear datos de prueba (señal caótica)
-    np.random.seed(42)
+    rng = np.random.default_rng(42)
     T = 2000
     t = np.linspace(0, 20 * np.pi, T)
     
@@ -673,7 +673,7 @@ def demonstrate_tzimtzum():
         np.sin(t) + 
         0.5 * np.sin(3 * t) + 
         0.3 * np.sin(7 * t) + 
-        0.1 * np.random.randn(T)
+        0.1 * rng.standard_normal(T)
     )
     
     # Preparar datos

@@ -1,8 +1,8 @@
 # Comparativa: Eón vs Frameworks TinyML
 
-**Versión:** 2.0  
-**Fecha:** 2025-12-10  
-**Autor:** Proyecto Eón
+**Versión:** 2.6.0  
+**Fecha:** 2026-12-28  
+**Autor:** SenseLab — Proyecto Eón
 
 ---
 
@@ -45,7 +45,7 @@ Usa Reservoir Computing (RC) y Echo State Networks (ESN).
 
 | Framework | Desarrollador | Tipo | Licencia |
 |-----------|---------------|------|----------|
-| **Eón** | SenseLab | ESN/Reservoir Computing | MIT |
+| **Eón** | SenseLab | ESN/Reservoir Computing | Dual: AGPLv3 / Comercial |
 | TensorFlow Lite Micro | Google | CNN/MLP Cuantizados | Apache 2.0 |
 | Edge Impulse | Edge Impulse Inc. | AutoML + Exportación | Freemium |
 | CMSIS-NN | ARM | Kernels Optimizados | Apache 2.0 |
@@ -127,28 +127,30 @@ Usa Reservoir Computing (RC) y Echo State Networks (ESN).
 
 **🏆 Eón Gana:** Implementación en ~500 líneas de C puro.
 
-### 7. Energía por Inferencia
+### 7. Energía por Inferencia (Unidades Físicas Verificadas)
 
-| Framework | μJ/Inferencia* | Notas |
-|-----------|----------------|-------|
-| **Eón** | 0.0045 | Multiplicación matriz-vector |
-| TFLite Micro | 0.0015 | Kernels SIMD optimizados |
-| CMSIS-NN | 0.001 | Intrinsics ARM |
+| Framework / Modo | μJ/Inferencia* | Notas |
+|------------------|----------------|-------|
+| **Eón (`libAeon` Q8.8 disperso, N=32)** | **0.61 μJ** | Medido en `benchmark_energy.c` (12.15 μs @ 80 MHz, 50 mW) |
+| **Eón (ESN-50 denso C escalar)** | **1.625 μJ** | 32.5 μs × 50 mW (con Event Gate: **-92.9% MACs**) |
+| **Eón + Hook CMSIS-DSP SIMD (N=50)** | **0.42 μJ** | Proyección `arm_dot_prod_q15` / `__SMLAD` (8.4 μs @ 80 MHz) |
+| TFLite Micro (CNN/MLP comparable) | ~1.5 – 15 μJ | Kernels SIMD optimizados, solo inferencia estática |
+| CMSIS-NN (capa densa equivalente) | ~0.5 – 2.0 μJ | Intrinsics ARM, sin memoria temporal ni aprendizaje on-device |
 
-*\*Estimado para Cortex-M4F @ 80MHz, modelo comparable*
+*\*Referencia física: ARM Cortex-M4F @ 80 MHz, $P_{\text{cpu}} = 50\text{ mW}$ ($E = P \times t$). Ver [MATHEMATICS.md](MATHEMATICS.md#10-análisis-energético-teórico-unidades-físicas-verificadas).*
 
-**⚠️ Eón Pierde:** Mayor energía por inferencia (pero menor total por entrenar on-device).
+**🏆 Ventaja Sistémica de Eón:** Combina inferencia sub-microjulio (con Event-Driven Gating reduciendo >92% de cómputo en señales estacionarias) con aprendizaje continuo on-device (NLMS $O(N)$ en 0.06 μJ o U-D RLS $O(N^2)$ SPD).
 
-### 8. Cuantización
+### 8. Cuantización y Compilación AOT Bare-Metal
 
-| Framework | Tipos Soportados | Pérdida Típica |
-|-----------|------------------|----------------|
-| **Eón** | 8-bit, 4-bit, 1-bit | 0.4% (8-bit) |
-| TFLite Micro | int8, int16 | 1-3% |
-| Edge Impulse | int8 | 1-3% |
-| CMSIS-NN | int8, int16 | 1-3% |
+| Framework | Formatos Soportados | Precisión / Huella Destacada |
+|-----------|---------------------|------------------------------|
+| **Eón (v2.6)** | **Q1.14 BFP**, Q8.8, 8/4/2/1-bit simétrico ACIQ, **Delta-RLE** | **Q1.14 `eon2c`:** MSE `2.2e-8` vs f64, **64 B SRAM**, **3.18 KB Flash**, **0 LSB** Python↔C |
+| TFLite Micro | int8, int16 | 1-3% pérdida típica, arena ≥16 KB RAM |
+| Edge Impulse | int8 | 1-3% pérdida típica, requiere cloud |
+| CMSIS-NN | int8, int16 | 1-3% pérdida típica, solo ARM |
 
-**🏆 Empate:** Ambos soportan cuantización con pérdida mínima.
+**🏆 Eón Gana:** Block Floating Point Q1.14 + compilador AOT `eon2c` (C99 puro, cero `malloc`, cero `math.h`) igualan la precisión de float64 en 64 bytes de SRAM persistente.
 
 ---
 
@@ -370,4 +372,4 @@ Para casos donde tienes modelos CNN pre-entrenados y suficiente memoria, los fra
 
 ---
 
-*Documento generado por Proyecto Eón v2.4.1*
+*Documento actualizado para Proyecto Eón v2.6.0 (2026-12-28) — SenseLab*

@@ -245,11 +245,11 @@ if __name__ == "__main__":
     """)
     
     # Simular datos de temperatura (24 horas, cada 10 minutos)
-    np.random.seed(42)
+    rng = np.random.default_rng(42)
     hours = np.linspace(0, 24, 144)
     
     # Patrón diurno + ruido
-    temperature = 20 + 5 * np.sin((hours - 6) * np.pi / 12) + np.random.normal(0, 0.5, len(hours))
+    temperature = 20 + 5 * np.sin((hours - 6) * np.pi / 12) + rng.normal(0, 0.5, len(hours))
     
     print("[1/3] Entrenando predictor de temperatura...")
     predictor = TemperaturePredictor(n_reservoir=32)

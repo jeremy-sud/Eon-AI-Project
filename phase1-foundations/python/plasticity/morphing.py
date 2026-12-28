@@ -200,7 +200,7 @@ def _scale_spectral_radius(W: np.ndarray, target: float) -> np.ndarray:
         current = compute_spectral_radius(W, method='auto')
         if current > 1e-10:
             W = W * (target / current)
-    except Exception:
+    except (ImportError, ValueError, np.linalg.LinAlgError):
         eigs = np.abs(np.linalg.eigvals(W))
         current = eigs.max() if len(eigs) > 0 else 0.0
         if current > 1e-10:

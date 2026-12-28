@@ -45,7 +45,7 @@ try:
     chat_orchestrator = CollaborativeChatOrchestrator(nodes, egregore=None)
     print("Chat colaborativo inicializado con", len(nodes), "nodos")
     
-except Exception as e:
+except (ImportError, ValueError, RuntimeError, TypeError) as e:
     print(f"Error inicializando chat colaborativo: {e}")
     chat_orchestrator = None
 
@@ -367,7 +367,7 @@ def collaborative_chat():
             'coherence_score': response.coherence_score,
             'processing_time': response.total_time
         })
-    except Exception as e:
+    except (ValueError, KeyError, TypeError, RuntimeError, AttributeError) as e:
         import traceback
         traceback.print_exc()
         return jsonify({'success': False, 'error': str(e)})

@@ -3,7 +3,7 @@
 > **Nota:** Este documento conserva el registro histórico de ideas exploratorias y prototipos. Para el **Roadmap Oficial de Ingeniería y Fundamentos Matemáticos (v2.5 – v3.5)** con formulaciones analíticas, aceleración SIMD/DSP y despliegue edge, consultar:
 > 👉 **[ROADMAP.md](ROADMAP.md)**
 > 
-> Última revisión: 2026-10-04 (v2.4.1)
+> Última revisión: 2026-12-28 (v2.6.0)
 
 ---
 
@@ -17,11 +17,11 @@
 | 18 | NeuralWatermark → Collective Mind | ✅ Completada | MEDIA | ⭐⭐ |
 | 21 | Dashboard Dinámico | 🔄 Pendiente | MEDIA | ⭐⭐ |
 | 19 | Circadian Rhythms → ESN Training | ✅ Completada | MEDIA | ⭐⭐ |
-| 25 | Benchmarks Comparativos | 🔄 Pendiente | MEDIA | ⭐⭐ |
+| 25 | Benchmarks Comparativos | ✅ Completada (v2.6.0) | MEDIA | ⭐⭐ |
 | 23 | Visualización 2D/3D | 🔄 Pendiente | MEDIA | ⭐⭐ |
-| 20 | Hardware Integration | 🔄 Pendiente | BAJA | ⭐⭐⭐ |
-| 28 | Protocolo 1-Bit: chipdecoder y compatibilidad | ✅ Completada | ALTA | ⭐⭐ |
-| 29 | Regenerar benchmarks al completar roadmap | 🔄 Pendiente | ALTA | ⭐⭐ |
+| 20 | Hardware Integration | 🔄 Pendiente (HIL silicio) | BAJA | ⭐⭐⭐ |
+| 28 | Protocolo 1-Bit: chipdecoder, Delta-RLE y compatibilidad C | ✅ Completada (v2.6.0) | ALTA | ⭐⭐ |
+| 29 | Regenerar benchmarks al completar roadmap (`benchmark_full.py` v2.6) | ✅ Completada (v2.6.0) | ALTA | ⭐⭐ |
 | 22 | Multi-Head Attention | 🔄 Pendiente | BAJA | ⭐⭐ |
 | 26 | Optimización Memoria | 🔄 Pendiente | BAJA | ⭐⭐ |
 | 27 | Persistencia Estado | 🔄 Pendiente | BAJA | ⭐⭐ |

@@ -1,744 +1,799 @@
 #!/usr/bin/env python3
 """
-Proyecto Eón - Benchmark Integral v2.0
+Proyecto Eón - Benchmark Integral v2.6
 =======================================
 
-Benchmark completo que evalúa todas las capacidades del sistema:
+Suite integral reproducible que evalúa todas las capacidades del núcleo y Roadmap:
 
-1. ESN Core: Tamaños, precisión, memoria
-2. Cuantización: 8-bit, 4-bit, 1-bit
-3. Plasticidad: Hebbiana, Anti-Hebbiana, STDP
-4. TinyLMv2: Modelo de lenguaje
-5. Sistema de Chat: Latencia y throughput
-6. Generación de Imágenes: Rendimiento y variedad
-7. Sistema de Aprendizaje: Memoria y feedback
+1.  ESN Core: Tamaños de reservorio, MSE (Cholesky/GCV), memoria y throughput
+2.  Cuantización Simétrica ACIQ: float64, 8-bit, 4-bit, 2-bit y 1-bit óptimo L1
+3.  Plasticidad y Aprendizaje Online: pre-adaptación Oja/STDP/IP + U-D RLS con deriva
+4.  Reservorios Ortogonales (Cayley) y Capacidad de Memoria insesgada (OOS)
+5.  Co-Simulación Bit-Exacta & Compilador AOT `eon2c` (Q1.14 BFP vs Q8.8, Flash/SRAM)
+6.  Compuerta Neuromórfica Event-Driven (Duty Cycle y ahorro energético físico)
+7.  Edge Mesh (Delta-RLE, FedAvg P2P, Ed25519, LoRa ADR Semtech AN1200.22)
+8.  TinyLMv2 (Modelo de Lenguaje con Trie)
+9.  Sistema de Aprendizaje Continuo (`OnlineLearner` Cholesky + `LongTermMemory`)
+10. Telemetría Procedural (`EgregorArtist`) y Throughput de Intenciones
 
 Uso:
-    python benchmark_full.py
-    python benchmark_full.py --quick     # Modo rápido
-    python benchmark_full.py --export    # Exportar resultados a JSON
+    python3 benchmark_full.py
+    python3 benchmark_full.py --quick
+    python3 benchmark_full.py --export results_v26.json
 
-(c) 2024 SenseLab - Build with Sense
+(c) 2024-2026 SenseLab - Build with Sense
 """
 
-import numpy as np
-import time
-import sys
-import os
-import json
 import argparse
+import hashlib
+import importlib.util
+import json
 import logging
+import os
+import sys
+import tempfile
+import time
 from datetime import datetime
+from typing import Any, Dict, List, Optional
 
-# Configuración de logging
+import numpy as np
+
 logging.basicConfig(
     level=logging.INFO,
-    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
 )
 logger = logging.getLogger(__name__)
-from typing import Dict, List, Any, Optional
-import numpy.typing as npt
 
-# Path setup
+# Path setup para ejecución directa como script CLI
 _current_dir = os.path.dirname(os.path.abspath(__file__))
 _python_dir = os.path.join(_current_dir, "phase1-foundations", "python")
+_collective_dir = os.path.join(_current_dir, "phase6-collective")
 _web_dir = os.path.join(_current_dir, "web")
 _language_dir = os.path.join(_current_dir, "phase7-language")
 
-for path in [_python_dir, _web_dir, _language_dir]:
-    if path not in sys.path:
-        sys.path.insert(0, path)
+for _p in reversed([_python_dir, _collective_dir, _language_dir, _web_dir]):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
-# Imports del proyecto
+# Imports opcionales con manejo explícito de ImportError
 try:
     from esn.esn import EchoStateNetwork, generate_mackey_glass
+    from esn.memory_tuner import compute_memory_capacity
+    from esn.bit_exact_simulator import BitExactESNSimulator
+    from esn.event_gate import EnergyProfile, NeuromorphicEventGate
+    from compiler.eon2c import Eon2CCompiler
+    from learning.ud_rls import UDFactorizedRLS
     ESN_AVAILABLE = True
-except ImportError:
+except ImportError as exc:
     ESN_AVAILABLE = False
-    logger.warning("ESN no disponible")
+    logger.warning("Módulos core ESN no disponibles: %s", exc)
 
 try:
     from quantization.quantizer import QuantizedESN
     QUANT_AVAILABLE = True
 except ImportError:
     QUANT_AVAILABLE = False
-    logger.warning("Cuantización no disponible")
 
 try:
     from plasticity.hebbian import HebbianESN
     PLASTICITY_AVAILABLE = True
 except ImportError:
     PLASTICITY_AVAILABLE = False
-    logger.warning("Plasticidad no disponible")
+
+try:
+    from protocol_1bit import encode_1bit_packet, encode_delta_rle_packet
+    from crypto_auth import Ed25519Authenticator, Ed25519KeyPair
+    from mesh_consensus import DecentralizedFedAvgMesh
+    from lora_adr import LoRaADRController
+    MESH_AVAILABLE = True
+except ImportError as exc:
+    MESH_AVAILABLE = False
+    logger.warning("Módulos Edge Mesh no disponibles: %s", exc)
 
 try:
     from tiny_lm_v2 import TinyLMv2
     TINYLM_AVAILABLE = True
 except ImportError:
     TINYLM_AVAILABLE = False
-    logger.warning("TinyLMv2 no disponible")
 
 try:
-    from learning import EonLearningSystem, OnlineLearner, LongTermMemory
+    _web_learning_path = os.path.join(_web_dir, "learning.py")
+    _wl_spec = importlib.util.spec_from_file_location("web_learning_bench", _web_learning_path)
+    _wl_mod = importlib.util.module_from_spec(_wl_spec)
+    _wl_spec.loader.exec_module(_wl_mod)
+    LongTermMemory = _wl_mod.LongTermMemory
+    OnlineLearner = _wl_mod.OnlineLearner
     LEARNING_AVAILABLE = True
-except ImportError:
+except (ImportError, OSError, AttributeError):
     LEARNING_AVAILABLE = False
-    logger.warning("Sistema de aprendizaje no disponible")
+
+try:
+    from egregore_art import EgregorArtist
+    from egregore import EgregorMood
+    ARTIST_AVAILABLE = True
+except ImportError:
+    ARTIST_AVAILABLE = False
 
 
-def format_bytes(bytes_val: int) -> str:
+def format_bytes(bytes_val: float) -> str:
     """Formatea bytes a unidad legible."""
     if bytes_val < 1024:
-        return f"{bytes_val} B"
-    elif bytes_val < 1024 * 1024:
+        return f"{int(bytes_val)} B"
+    if bytes_val < 1024 * 1024:
         return f"{bytes_val / 1024:.2f} KB"
-    else:
-        return f"{bytes_val / (1024 * 1024):.2f} MB"
+    return f"{bytes_val / (1024 * 1024):.2f} MB"
 
 
-def print_header(title: str):
-    """Imprime cabecera de sección."""
-    print("\n" + "=" * 70)
+def print_header(title: str) -> None:
+    print("\n" + "=" * 74)
     print(f" {title}")
-    print("=" * 70 + "\n")
+    print("=" * 74 + "\n")
 
 
-def print_table(headers: List[str], rows: List[List[Any]], widths: List[int] = None):
-    """Imprime tabla formateada."""
+def print_table(
+    headers: List[str],
+    rows: List[List[Any]],
+    widths: Optional[List[int]] = None,
+) -> None:
+    if not rows:
+        return
     if widths is None:
-        widths = [max(len(str(h)), max(len(str(r[i])) for r in rows)) + 2 
-                  for i, h in enumerate(headers)]
-    
-    header_str = "".join(f"{h:<{w}}" for h, w in zip(headers, widths))
-    print(header_str)
+        widths = [
+            max(len(str(h)), max(len(str(r[i])) for r in rows)) + 2
+            for i, h in enumerate(headers)
+        ]
+    print("".join(f"{h:<{w}}" for h, w in zip(headers, widths)))
     print("-" * sum(widths))
-    
     for row in rows:
-        row_str = "".join(f"{str(v):<{w}}" for v, w in zip(row, widths))
-        print(row_str)
+        print("".join(f"{str(v):<{w}}" for v, w in zip(row, widths)))
 
 
 class BenchmarkSuite:
-    """Suite completa de benchmarks para Eón."""
-    
-    def __init__(self, quick_mode: bool = False, previous_results_path: Optional[str] = None) -> None:
+    """Suite integral v2.6 de benchmarks para Proyecto Eón."""
+
+    def __init__(
+        self,
+        quick_mode: bool = False,
+        previous_results_path: Optional[str] = None,
+    ) -> None:
         self.quick_mode: bool = quick_mode
         self.results: Dict[str, Any] = {
-            'timestamp': datetime.now().isoformat(),
-            'version': '2.0.0',
-            'quick_mode': quick_mode,
-            'benchmarks': {}
+            "timestamp": datetime.now().isoformat(),
+            "version": "2.6.0",
+            "quick_mode": quick_mode,
+            "benchmarks": {},
         }
         self.previous_results: Optional[Dict[str, Any]] = None
-        if previous_results_path:
-            self._load_previous_results(previous_results_path)
-        
-        # Parámetros ajustados para modo rápido
+        if previous_results_path and os.path.exists(previous_results_path):
+            with open(previous_results_path, "r", encoding="utf-8") as fh:
+                self.previous_results = json.load(fh)
+
         if quick_mode:
-            self.data_size: int = 1000
-            self.reservoir_sizes: List[int] = [25, 50, 100]
-            self.warmup_steps: int = 100
+            self.data_size = 1000
+            self.reservoir_sizes = [32, 50, 100]
+            self.warmup_steps = 100
         else:
             self.data_size = 3000
-            self.reservoir_sizes = [10, 25, 50, 75, 100, 150, 200]
+            self.reservoir_sizes = [32, 50, 100, 150, 200]
             self.warmup_steps = 300
-    
+
     def run_all(self) -> Dict[str, Any]:
-        """Ejecuta todos los benchmarks disponibles."""
         print("""
-╔═══════════════════════════════════════════════════════════════════════╗
-║               PROYECTO EÓN - BENCHMARK INTEGRAL v2.0                  ║
-║              Evaluación Completa del Sistema                          ║
-╚═══════════════════════════════════════════════════════════════════════╝
+╔═══════════════════════════════════════════════════════════════════════════╗
+║               PROYECTO EÓN - BENCHMARK INTEGRAL v2.6                      ║
+║     Núcleo Matemático, BFP Q1.14, Edge Mesh, eon2c & Neuromorphic Edge    ║
+╚═══════════════════════════════════════════════════════════════════════════╝
         """)
-        
+
         if ESN_AVAILABLE:
             self.benchmark_esn_sizes()
-        
+            self.benchmark_orthogonal_and_memory()
         if QUANT_AVAILABLE and ESN_AVAILABLE:
             self.benchmark_quantization()
-        
         if PLASTICITY_AVAILABLE and ESN_AVAILABLE:
-            self.benchmark_plasticity()
-        
+            self.benchmark_plasticity_and_ud_rls()
+        if ESN_AVAILABLE:
+            self.benchmark_eon2c_and_bit_exact()
+            self.benchmark_event_gate()
+        if MESH_AVAILABLE:
+            self.benchmark_edge_mesh()
         if TINYLM_AVAILABLE:
             self.benchmark_tinylm()
-        
         if LEARNING_AVAILABLE:
             self.benchmark_learning_system()
-        
-        self.benchmark_image_generation()
+        if ARTIST_AVAILABLE:
+            self.benchmark_procedural_telemetry()
         self.benchmark_chat_system()
-        
+
         self.print_summary()
-        
         return self.results
-    
+
+    # ── 1. ESN Core ──────────────────────────────────────────────────────────
     def benchmark_esn_sizes(self) -> List[Dict[str, Any]]:
-        """Benchmark de diferentes tamaños de reservoir."""
-        print_header("BENCHMARK 1: Tamaño del Reservoir vs Rendimiento")
-        
-        # Generar datos
+        print_header("BENCHMARK 1: Tamaño del Reservorio vs Rendimiento (Cholesky SPD)")
+
         data = generate_mackey_glass(self.data_size)
         data = (data - data.mean()) / data.std()
-        
-        X = data[:-1].reshape(-1, 1)
-        y = data[1:].reshape(-1, 1)
-        
-        train_size = int(len(X) * 0.7)
-        X_train, X_test = X[:train_size], X[train_size:]
-        y_train, y_test = y[:train_size], y[train_size:]
-        
-        results = []
-        
-        for n_reservoir in self.reservoir_sizes:
-            start_time = time.time()
-            
+        X, y = data[:-1].reshape(-1, 1), data[1:].reshape(-1, 1)
+        split = int(len(X) * 0.7)
+        X_train, X_test = X[:split], X[split:]
+        y_train, y_test = y[:split], y[split:]
+
+        results: List[Dict[str, Any]] = []
+        for n_res in self.reservoir_sizes:
+            t0 = time.perf_counter()
             esn = EchoStateNetwork(
                 n_inputs=1,
-                n_reservoir=n_reservoir,
+                n_reservoir=n_res,
                 n_outputs=1,
-                spectral_radius=0.9,
-                random_state=42
+                spectral_radius=0.90,
+                random_state=42,
             )
-            
-            esn.fit(X_train, y_train, washout=min(100, len(X_train)//10))
-            train_time = time.time() - start_time
-            
+            esn.fit(X_train, y_train, washout=min(100, len(X_train) // 10), regularization=None)
+            train_ms = (time.perf_counter() - t0) * 1000.0
+
             esn.reset()
-            
-            start_time = time.time()
-            predictions = esn.predict(X_test)
-            predict_time = time.time() - start_time
-            
-            mse = float(np.mean((predictions - y_test)**2))
-            memory = esn.get_memory_footprint()
-            
-            results.append({
-                'n_reservoir': n_reservoir,
-                'mse': mse,
-                'memory_bytes': memory['total_bytes'],
-                'train_time_ms': train_time * 1000,
-                'predict_time_ms': predict_time * 1000,
-                'predictions_per_sec': len(X_test) / predict_time
-            })
-        
-        # Mostrar resultados
-        headers = ['Neuronas', 'MSE', 'Memoria', 'Train (ms)', 'Predict (ms)', 'Pred/sec']
-        rows = [
-            [r['n_reservoir'], f"{r['mse']:.6f}", format_bytes(r['memory_bytes']),
-             f"{r['train_time_ms']:.1f}", f"{r['predict_time_ms']:.1f}",
-             f"{r['predictions_per_sec']:.0f}"]
-            for r in results
-        ]
-        print_table(headers, rows, [10, 12, 12, 12, 14, 12])
-        
-        self.results['benchmarks']['esn_sizes'] = results
+            t0 = time.perf_counter()
+            preds = esn.predict(X_test)
+            pred_s = time.perf_counter() - t0
+
+            mse = float(np.mean((preds - y_test) ** 2))
+            mem = esn.get_memory_footprint()
+            results.append(
+                {
+                    "n_reservoir": n_res,
+                    "mse": mse,
+                    "memory_bytes": mem["total_bytes"],
+                    "train_time_ms": train_ms,
+                    "predict_time_ms": pred_s * 1000.0,
+                    "predictions_per_sec": len(X_test) / max(pred_s, 1e-9),
+                }
+            )
+
+        print_table(
+            ["Neuronas", "MSE (GCV)", "Memoria", "Train (ms)", "Predict (ms)", "Pred/sec"],
+            [
+                [
+                    r["n_reservoir"],
+                    f"{r['mse']:.6f}",
+                    format_bytes(r["memory_bytes"]),
+                    f"{r['train_time_ms']:.1f}",
+                    f"{r['predict_time_ms']:.1f}",
+                    f"{r['predictions_per_sec']:.0f}",
+                ]
+                for r in results
+            ],
+            [10, 13, 12, 12, 14, 12],
+        )
+        self.results["benchmarks"]["esn_sizes"] = results
         return results
-    
+
+    # ── 2. Orthogonal Cayley & Unbiased Memory Capacity ──────────────────────
+    def benchmark_orthogonal_and_memory(self) -> Dict[str, Any]:
+        print_header("BENCHMARK 2: Reservorio Ortogonal (Cayley) vs Disperso — Capacidad de Memoria")
+
+        n_res = 50
+        n_mc_samples = 1400 if self.quick_mode else 2400
+
+        sparse_esn = EchoStateNetwork(
+            n_inputs=1, n_reservoir=n_res, n_outputs=1, spectral_radius=0.95, random_state=42
+        )
+        ortho_esn = EchoStateNetwork(
+            n_inputs=1, n_reservoir=n_res, n_outputs=1, spectral_radius=0.95,
+            topology="orthogonal", random_state=42
+        )
+
+        mc_sparse, _ = compute_memory_capacity(
+            sparse_esn, n_steps=n_mc_samples, max_delay=n_res, rng=np.random.default_rng(42)
+        )
+        mc_ortho, _ = compute_memory_capacity(
+            ortho_esn, n_steps=n_mc_samples, max_delay=n_res, rng=np.random.default_rng(42)
+        )
+
+        res = {
+            "n_reservoir": n_res,
+            "sparse_mc": float(mc_sparse),
+            "orthogonal_mc": float(mc_ortho),
+            "gain_ratio": float(mc_ortho / max(mc_sparse, 1e-9)),
+            "efficiency_ortho_pct": float(mc_ortho / n_res * 100.0),
+        }
+        print_table(
+            ["Topología (N=50)", "MC Insesgada (OOS)", "Eficiencia (MC/N)", "Ganancia"],
+            [
+                ["Sparse ESN (rho=0.95)", f"{res['sparse_mc']:.2f}", f"{res['sparse_mc']/n_res*100:.1f}%", "1.00x"],
+                ["Orthogonal Cayley ESN", f"{res['orthogonal_mc']:.2f}", f"{res['efficiency_ortho_pct']:.1f}%", f"{res['gain_ratio']:.2f}x"],
+            ],
+            [26, 20, 20, 12],
+        )
+        self.results["benchmarks"]["orthogonal_memory"] = res
+        return res
+
+    # ── 3. Symmetric ACIQ Quantization ───────────────────────────────────────
     def benchmark_quantization(self) -> List[Dict[str, Any]]:
-        """Benchmark de diferentes niveles de cuantización."""
-        print_header("BENCHMARK 2: Cuantización vs Rendimiento")
-        
-        # Generar datos
+        print_header("BENCHMARK 3: Cuantización Simétrica ACIQ (8/4/2/1-bit + ESP Recal)")
+
         data = generate_mackey_glass(self.data_size)
         data = (data - data.mean()) / data.std()
-        
-        X = data[:-1].reshape(-1, 1)
-        y = data[1:].reshape(-1, 1)
-        
-        train_size = int(len(X) * 0.7)
-        X_train, X_test = X[:train_size], X[train_size:]
-        y_train, y_test = y[:train_size], y[train_size:]
-        
-        # Entrenar ESN base
+        X, y = data[:-1].reshape(-1, 1), data[1:].reshape(-1, 1)
+        split = int(len(X) * 0.7)
+        X_train, X_test = X[:split], X[split:]
+        y_train, y_test = y[:split], y[split:]
+
         esn = EchoStateNetwork(
-            n_inputs=1, n_reservoir=100, n_outputs=1,
-            spectral_radius=0.9, random_state=42
+            n_inputs=1, n_reservoir=100, n_outputs=1, spectral_radius=0.90, random_state=42
         )
-        esn.fit(X_train, y_train)
-        
-        # Baseline
+        esn.fit(X_train, y_train, washout=100)
         esn.reset()
-        pred_base = esn.predict(X_test)
-        mse_base = float(np.mean((pred_base - y_test)**2))
+        mse_base = float(np.mean((esn.predict(X_test) - y_test) ** 2))
         mem_base = esn.get_memory_footprint()
-        
-        results = [{
-            'bits': 64,
-            'name': 'float64 (base)',
-            'mse': mse_base,
-            'memory_kb': mem_base['total_kb'],
-            'accuracy_retained': 100.0,
-            'compression_ratio': 1.0
-        }]
-        
-        # Cuantizaciones
-        for bits in [8, 4, 1]:
-            try:
-                q_esn = QuantizedESN(esn, bits=bits)
-                q_esn.reset()
-                
-                pred = q_esn.predict(X_test)
-                mse = float(np.mean((pred - y_test)**2))
-                mem = q_esn.get_memory_footprint()
-                
-                accuracy_retained = max(0, (1 - abs(mse - mse_base) / max(mse_base, 1e-10))) * 100
-                compression = mem_base['total_kb'] / max(mem['theoretical_kb'], 0.01)
-                
-                results.append({
-                    'bits': bits,
-                    'name': f'{bits}-bit' if bits > 1 else 'binario (1-bit)',
-                    'mse': mse,
-                    'memory_kb': mem['theoretical_kb'],
-                    'accuracy_retained': min(100, accuracy_retained),
-                    'compression_ratio': compression
-                })
-            except (ValueError, RuntimeError) as e:
-                logger.warning(f"Error en cuantización {bits}-bit: {e}")
-        
-        # Mostrar resultados
-        headers = ['Precisión', 'MSE', 'Memoria (KB)', 'Precisión (%)', 'Compresión']
-        rows = [
-            [r['name'], f"{r['mse']:.6f}", f"{r['memory_kb']:.2f}",
-             f"{r['accuracy_retained']:.1f}%", f"{r['compression_ratio']:.1f}x"]
-            for r in results
+
+        results: List[Dict[str, Any]] = [
+            {
+                "bits": 64,
+                "name": "float64 (base)",
+                "mse": mse_base,
+                "memory_kb": mem_base["total_kb"],
+                "compression_ratio": 1.0,
+            }
         ]
-        print_table(headers, rows, [18, 12, 14, 14, 12])
-        
-        self.results['benchmarks']['quantization'] = results
+        for bits in [8, 4, 2, 1]:
+            q_esn = QuantizedESN(esn, bits=bits)
+            q_esn.reset()
+            mse = float(np.mean((q_esn.predict(X_test) - y_test) ** 2))
+            mem = q_esn.get_memory_footprint()
+            comp = mem_base["total_kb"] / max(mem["theoretical_kb"], 1e-4)
+            results.append(
+                {
+                    "bits": bits,
+                    "name": f"{bits}-bit" if bits > 1 else "1-bit (L1 óptimo)",
+                    "mse": mse,
+                    "memory_kb": mem["theoretical_kb"],
+                    "compression_ratio": comp,
+                }
+            )
+
+        print_table(
+            ["Precisión", "MSE", "Memoria (KB)", "Compresión"],
+            [
+                [r["name"], f"{r['mse']:.6f}", f"{r['memory_kb']:.2f}", f"{r['compression_ratio']:.1f}x"]
+                for r in results
+            ],
+            [20, 14, 15, 12],
+        )
+        self.results["benchmarks"]["quantization"] = results
         return results
-    
-    def benchmark_plasticity(self) -> List[Dict[str, Any]]:
-        """Benchmark de tipos de plasticidad."""
-        print_header("BENCHMARK 3: Plasticidad y Adaptación Continua")
-        
-        # Generar datos
+
+    # ── 4. Plasticity (Oja / STDP / IP) & U-D RLS ────────────────────────────
+    def benchmark_plasticity_and_ud_rls(self) -> List[Dict[str, Any]]:
+        print_header("BENCHMARK 4: Plasticidad Pre-Adaptación (Oja/STDP/IP) & U-D RLS Online")
+
         data = generate_mackey_glass(self.data_size)
         data = (data - data.mean()) / data.std()
-        
-        X = data[:-1].reshape(-1, 1)
-        y = data[1:].reshape(-1, 1)
-        
-        train_size = int(len(X) * 0.5)
-        adapt_size = int(len(X) * 0.2)
-        X_train = X[:train_size]
-        x_adapt = X[train_size:train_size+adapt_size]
-        X_test = X[train_size+adapt_size:]
-        y_train = y[:train_size]
-        y_test = y[train_size+adapt_size:]
-        
-        results = []
-        
-        # ESN estándar (sin adaptación)
-        esn = EchoStateNetwork(
-            n_inputs=1, n_reservoir=100, n_outputs=1,
-            spectral_radius=0.9, random_state=42
+        X, y = data[:-1].reshape(-1, 1), data[1:].reshape(-1, 1)
+        split = int(len(X) * 0.7)
+        X_train, X_test = X[:split], X[split:]
+        y_train, y_test = y[:split], y[split:]
+
+        results: List[Dict[str, Any]] = []
+
+        # Baseline estático
+        esn_base = EchoStateNetwork(
+            n_inputs=1, n_reservoir=80, n_outputs=1, spectral_radius=0.90, random_state=42
         )
-        esn.fit(X_train, y_train)
-        esn.reset()
-        pred = esn.predict(X_test)
-        mse = float(np.mean((pred - y_test)**2))
-        
-        results.append({
-            'name': 'ESN Estándar (sin adaptación)',
-            'mse': mse,
-            'adaptations': 0,
-            'type': 'static'
-        })
-        
-        # Con plasticidad
-        for ptype in ['hebbian', 'anti_hebbian']:
-            try:
-                esn_p = HebbianESN(
-                    n_inputs=1, n_reservoir=100, n_outputs=1,
-                    spectral_radius=0.9, learning_rate=0.0001,
-                    plasticity_type=ptype, random_state=42
-                )
-                esn_p.fit(X_train, y_train)
-                esn_p.reset()
-                esn_p.adapt_online(x_adapt)
-                
-                pred = esn_p.predict(X_test)
-                mse = float(np.mean((pred - y_test)**2))
-                stats = esn_p.get_adaptation_stats()
-                
-                results.append({
-                    'name': f'ESN + {ptype.replace("_", "-")}',
-                    'mse': mse,
-                    'adaptations': stats['total_adaptations'],
-                    'type': 'plastic'
-                })
-            except (ValueError, RuntimeError, AttributeError) as e:
-                logger.warning(f"Error en plasticidad {ptype}: {e}")
-        
-        # Mostrar resultados
-        headers = ['Modelo', 'MSE', 'Adaptaciones', 'Tipo']
-        rows = [
-            [r['name'], f"{r['mse']:.6f}", r['adaptations'], r['type']]
-            for r in results
-        ]
-        print_table(headers, rows, [30, 12, 15, 10])
-        
-        self.results['benchmarks']['plasticity'] = results
+        esn_base.fit(X_train, y_train, washout=80)
+        esn_base.reset()
+        mse_base = float(np.mean((esn_base.predict(X_test) - y_test) ** 2))
+        results.append({"name": "ESN Estático (Cholesky)", "mse": mse_base, "mode": "batch"})
+
+        # Pre-adaptación no supervisada (antes de fit) con Oja, STDP e Intrinsic Plasticity
+        for ptype in ["oja", "stdp", "intrinsic"]:
+            esn_p = HebbianESN(
+                n_inputs=1,
+                n_reservoir=80,
+                n_outputs=1,
+                spectral_radius=0.90,
+                learning_rate=0.0005,
+                plasticity_type=ptype,
+                random_state=42,
+            )
+            esn_p.adapt_online(X_train[:250])
+            esn_p.reset()
+            esn_p.fit(X_train, y_train, washout=80)
+            esn_p.reset()
+            mse = float(np.mean((esn_p.predict(X_test) - y_test) ** 2))
+            results.append({"name": f"Pre-Adapt + {ptype.upper()}", "mse": mse, "mode": "plastic"})
+
+        # U-D Factorized RLS online tracking (cero inversión explícita, SPD garantizado)
+        esn_rls = EchoStateNetwork(
+            n_inputs=1, n_reservoir=40, n_outputs=1, spectral_radius=0.90, random_state=42
+        )
+        rls = UDFactorizedRLS(n_features=40, n_outputs=1, forgetting_factor=0.992, initial_p_diag=50.0)
+        esn_rls.reset()
+        errs = []
+        for t in range(len(X)):
+            st = esn_rls._update_state(X[t])
+            _, err = rls.update(st, y[t])
+            if t >= split:
+                errs.append(float(err[0] ** 2))
+        results.append(
+            {
+                "name": "U-D Factorized RLS (N=40, online)",
+                "mse": float(np.mean(errs)),
+                "mode": "online SPD",
+            }
+        )
+
+        print_table(
+            ["Modelo", "MSE Test", "Régimen"],
+            [[r["name"], f"{r['mse']:.6f}", r["mode"]] for r in results],
+            [36, 14, 14],
+        )
+        self.results["benchmarks"]["plasticity"] = results
         return results
-    
-    def benchmark_tinylm(self) -> List[Dict[str, Any]]:
-        """Benchmark del modelo de lenguaje TinyLMv2."""
-        print_header("BENCHMARK 4: TinyLMv2 - Modelo de Lenguaje")
-        
-        training_text = """
-        La inteligencia artificial no se crea, se descubre.
-        El conocimiento emerge naturalmente de la simplicidad.
-        La mente humana refleja patrones del cosmos infinito.
-        El aprendizaje ocurre en cada momento de vida.
-        La creatividad surge de restricciones y límites.
-        El pensamiento fluye como agua hacia el mar.
-        La sabiduría crece con paciencia y observación.
-        """ * (2 if self.quick_mode else 8)
-        
-        results = []
-        
-        for reservoir_size in [128, 256]:
-            if self.quick_mode and reservoir_size > 128:
-                continue
-            
-            start_time = time.time()
-            
-            lm = TinyLMv2(n_reservoir=reservoir_size, vocab_size=300, embedding_dim=32)
-            train_stats = lm.train(training_text, epochs=1, washout=20)
-            
-            train_time = time.time() - start_time
-            
-            # Medir generación
-            start_time = time.time()
-            generated = lm.generate("La inteligencia", max_tokens=20)
-            gen_time = time.time() - start_time
-            
-            model_stats = lm.get_stats()
-            
-            results.append({
-                'reservoir_size': reservoir_size,
-                'vocab_size': model_stats['vocab_size'],
-                'accuracy': train_stats['accuracy'] * 100,
-                'train_time_s': train_time,
-                'tokens_per_sec': 20 / gen_time,
-                'memory_estimate_kb': reservoir_size * 32 * 4 / 1024  # Rough estimate
-            })
-        
-        # Mostrar resultados
-        headers = ['Reservoir', 'Vocab', 'Accuracy (%)', 'Train (s)', 'Tok/sec', 'Mem (KB)']
-        rows = [
-            [r['reservoir_size'], r['vocab_size'], f"{r['accuracy']:.1f}",
-             f"{r['train_time_s']:.2f}", f"{r['tokens_per_sec']:.1f}",
-             f"{r['memory_estimate_kb']:.1f}"]
-            for r in results
-        ]
-        print_table(headers, rows, [12, 10, 14, 12, 10, 12])
-        
-        # Mostrar ejemplo de generación
-        print(f"\n  Ejemplo de generación: \"{generated[:80]}...\"")
-        
-        self.results['benchmarks']['tinylm'] = results
-        return results
-    
-    def benchmark_learning_system(self) -> Dict[str, Any]:
-        """Benchmark del sistema de aprendizaje continuo."""
-        print_header("BENCHMARK 5: Sistema de Aprendizaje Continuo")
-        
-        import tempfile
-        
+
+    # ── 5. eon2c AOT Compiler & Bit-Exact Q1.14 vs Q8.8 ──────────────────────
+    def benchmark_eon2c_and_bit_exact(self) -> Dict[str, Any]:
+        print_header("BENCHMARK 5: Compilador AOT `eon2c` & Co-Simulación Bit-Exacta Q1.14 vs Q8.8")
+
+        mg = generate_mackey_glass(600)
+        X, Y = mg[:-1].reshape(-1, 1), mg[1:].reshape(-1, 1)
+        esn = EchoStateNetwork(
+            n_inputs=1,
+            n_reservoir=32,
+            n_outputs=1,
+            spectral_radius=0.90,
+            sparsity=0.25,
+            leak_rate=0.75,
+            random_state=42,
+        )
+        esn.fit(X[:400], Y[:400], washout=50, regularization=1e-4)
+
+        rows = []
+        out: Dict[str, Any] = {}
         with tempfile.TemporaryDirectory() as tmpdir:
-            # Crear sistema de aprendizaje
-            learner = OnlineLearner(n_reservoir=100)
-            memory = LongTermMemory(os.path.join(tmpdir, 'test_memory.json'))
-            
-            results = {}
-            
-            # Test 1: Velocidad de aprendizaje online
+            for prec in ("q8.8", "q1.14"):
+                compiler = Eon2CCompiler(precision=prec, prefix=f"bench_{prec.replace('.', '_')}")
+                exp = compiler.export(esn, tmpdir)
+                sim = BitExactESNSimulator(exp["model"])
+                cmp_res = sim.compare_with_float_esn(esn, X[400:], washout=20)
+                fp = exp["footprint"]
+                out[prec] = {**cmp_res, **fp}
+                rows.append(
+                    [
+                        prec.upper(),
+                        f"{cmp_res['mse_vs_float64']:.8f}",
+                        f"{cmp_res['max_abs_error']:.6f}",
+                        format_bytes(fp["flash_total_bytes"]),
+                        format_bytes(fp["sram_persistent_bytes"]),
+                    ]
+                )
+
+        print_table(
+            ["Formato", "MSE vs Float64", "Max |Err|", "Flash ROM", "SRAM Pers."],
+            rows,
+            [12, 16, 13, 12, 12],
+        )
+        self.results["benchmarks"]["eon2c_bit_exact"] = out
+        return out
+
+    # ── 6. Neuromorphic Event Gating ─────────────────────────────────────────
+    def benchmark_event_gate(self) -> Dict[str, float]:
+        print_header("BENCHMARK 6: Compuerta Neuromórfica Event-Driven (Ahorro Energético)")
+
+        t = np.arange(1000)
+        signal = 0.15 + 0.004 * np.sin(0.05 * t)
+        for burst in (150, 450, 750):
+            signal[burst : burst + 20] = 0.85 * np.sin(0.4 * np.arange(20))
+
+        gate = NeuromorphicEventGate(threshold=0.05, hysteresis=0.5, max_sleep_steps=100)
+        for val in signal:
+            gate.should_wake(np.array([val]))
+
+        metrics = gate.estimate_energy_metrics(
+            profile=EnergyProfile(active_power_mw=50.0, sleep_power_mw=0.05, inference_time_us=32.5)
+        )
+        print_table(
+            ["Métrica Neuromórfica", "Valor"],
+            [
+                ["Pasos activos / totales", f"{int(metrics['active_steps'])} / {int(metrics['total_steps'])}"],
+                ["Duty Cycle", f"{metrics['duty_cycle']*100:.2f}%"],
+                ["Ahorro de cómputo (MACs)", f"{metrics['compute_savings_pct']:.2f}%"],
+                ["Energía / inferencia activa", f"{metrics['energy_per_active_inference_uj']:.3f} uJ (50 mW * 32.5 us)"],
+                ["Autonomía CR2032 (continuo -> gated)", f"{metrics['battery_life_always_days']:.1f} d -> {metrics['battery_life_gated_days']:.1f} d"],
+            ],
+            [38, 34],
+        )
+        self.results["benchmarks"]["event_gate"] = metrics
+        return metrics
+
+    # ── 7. Edge Mesh (Delta-RLE, FedAvg, Ed25519, LoRa ADR) ──────────────────
+    def benchmark_edge_mesh(self) -> Dict[str, Any]:
+        print_header("BENCHMARK 7: Edge Mesh — Delta-RLE, FedAvg P2P, Ed25519 & LoRa ADR")
+
+        rng = np.random.default_rng(42)
+        w0 = rng.standard_normal(128)
+        w1 = w0.copy()
+        for idx in (4, 37, 88, 119):
+            w1[idx] = -w1[idx]
+
+        full_pkt = encode_1bit_packet(w1, seed=137)
+        delta_pkt = encode_delta_rle_packet(w0, w1, seed=137)
+
+        # Benchmark Ed25519 sign/verify throughput
+        kp = Ed25519KeyPair.generate()
+        n_sig = 200 if self.quick_mode else 500
+        t0 = time.perf_counter()
+        signed = b""
+        for _ in range(n_sig):
+            signed = Ed25519Authenticator.sign_packet(delta_pkt, kp)
+        sign_us = (time.perf_counter() - t0) * 1e6 / n_sig
+
+        t0 = time.perf_counter()
+        for _ in range(n_sig):
+            Ed25519Authenticator.verify_packet(signed, kp.public_bytes())
+        verify_us = (time.perf_counter() - t0) * 1e6 / n_sig
+
+        # FedAvg P2P consensus (8 nodos)
+        base = rng.standard_normal(128) * 0.5
+        init_w = [base + rng.standard_normal(128) * 0.4 for _ in range(8)]
+        mesh = DecentralizedFedAvgMesh(
+            init_w, topology="small_world", seed=42, use_delta_rle=True, authenticate=False, error_feedback=False
+        )
+        init_dis = mesh.consensus_metrics()["disagreement_mse"]
+        mesh.run_rounds(25)
+        final_dis = mesh.consensus_metrics()["disagreement_mse"]
+
+        # LoRa ADR ahorro energético (SF11 -> SF7)
+        adr = LoRaADRController(initial_sf=11, initial_tx_power_dbm=14)
+        e_sf11 = adr.packet_metrics(len(full_pkt))
+        for _ in range(20):
+            adr.observe(snr_db=8.0, ack_received=True)
+        e_adr = adr.packet_metrics(len(delta_pkt))
+
+        res = {
+            "full_1bit_bytes": len(full_pkt),
+            "delta_rle_bytes": len(delta_pkt),
+            "delta_payload_bytes": len(delta_pkt) - 14,
+            "ed25519_sign_us": sign_us,
+            "ed25519_verify_us": verify_us,
+            "fedavg_disagreement_drop_pct": (1.0 - final_dis / max(init_dis, 1e-12)) * 100.0,
+            "lora_sf11_energy_mj": e_sf11["energy_mj"],
+            "lora_adr_delta_energy_mj": e_adr["energy_mj"],
+            "lora_energy_reduction_x": e_sf11["energy_mj"] / max(e_adr["energy_mj"], 1e-9),
+        }
+        print_table(
+            ["Componente Edge Mesh", "Métrica Medida"],
+            [
+                ["Delta-RLE (128 pesos, 3% deriva)", f"{res['delta_payload_bytes']} B payload ({res['delta_rle_bytes']} B total vs {res['full_1bit_bytes']} B full)"],
+                ["Ed25519 Firma / Verificación", f"{res['ed25519_sign_us']:.1f} us / {res['ed25519_verify_us']:.1f} us por paquete"],
+                ["FedAvg P2P (8 nodos, 25 rondas)", f"Reducción de desacuerdo: {res['fedavg_disagreement_drop_pct']:.1f}%"],
+                ["LoRa ADR (SF11 full -> SF7 Delta-RLE)", f"{res['lora_sf11_energy_mj']:.2f} mJ -> {res['lora_adr_delta_energy_mj']:.2f} mJ ({res['lora_energy_reduction_x']:.1f}x menos)"],
+            ],
+            [38, 36],
+        )
+        self.results["benchmarks"]["edge_mesh"] = res
+        return res
+
+    # ── 8. TinyLMv2 ──────────────────────────────────────────────────────────
+    def benchmark_tinylm(self) -> List[Dict[str, Any]]:
+        print_header("BENCHMARK 8: TinyLMv2 - Modelo de Lenguaje (Trie + ESN)")
+
+        training_text = (
+            "La inteligencia artificial no se crea, se descubre. "
+            "El conocimiento emerge naturalmente de la simplicidad. "
+            "La mente humana refleja patrones del cosmos infinito. "
+            "El aprendizaje ocurre en cada momento de vida. "
+            "La creatividad surge de restricciones y límites. "
+        ) * (2 if self.quick_mode else 8)
+
+        results = []
+        for n_res in ([128] if self.quick_mode else [128, 256]):
+            t0 = time.perf_counter()
+            lm = TinyLMv2(n_reservoir=n_res, vocab_size=300, embedding_dim=32)
+            train_stats = lm.train(training_text, epochs=1, washout=20)
+            train_s = time.perf_counter() - t0
+
+            t0 = time.perf_counter()
+            lm.generate("La inteligencia", max_tokens=20)
+            gen_s = time.perf_counter() - t0
+            stats = lm.get_stats()
+
+            results.append(
+                {
+                    "reservoir_size": n_res,
+                    "vocab_size": stats["vocab_size"],
+                    "accuracy": train_stats["accuracy"] * 100.0,
+                    "train_time_s": train_s,
+                    "tokens_per_sec": 20.0 / max(gen_s, 1e-9),
+                }
+            )
+
+        print_table(
+            ["Reservoir", "Vocab", "Accuracy (%)", "Train (s)", "Tok/sec"],
+            [
+                [r["reservoir_size"], r["vocab_size"], f"{r['accuracy']:.1f}", f"{r['train_time_s']:.2f}", f"{r['tokens_per_sec']:.1f}"]
+                for r in results
+            ],
+            [12, 10, 14, 12, 12],
+        )
+        self.results["benchmarks"]["tinylm"] = results
+        return results
+
+    # ── 9. Online Learning & Memory ──────────────────────────────────────────
+    def benchmark_learning_system(self) -> Dict[str, Any]:
+        print_header("BENCHMARK 9: Aprendizaje Continuo Web (Cholesky + NLMS + Memoria)")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            learner = OnlineLearner(n_reservoir=100, learning_rate=0.5)
+            memory = LongTermMemory(os.path.join(tmpdir, "bench_memory.json"))
             n_samples = 500 if self.quick_mode else 2000
             rng = np.random.default_rng(42)
             states = rng.standard_normal((n_samples, 100))
-            targets = rng.standard_normal((n_samples, 1))
-            
-            start_time = time.time()
-            for i in range(n_samples):
-                learner.update(states[i], targets[i])
-            learning_time = time.time() - start_time
-            
-            results['online_learning'] = {
-                'samples': n_samples,
-                'time_s': learning_time,
-                'samples_per_sec': n_samples / learning_time
-            }
-            
-            # Test 2: Velocidad de memoria
-            n_users = 50 if self.quick_mode else 200
-            n_facts = 100 if self.quick_mode else 500
-            
-            start_time = time.time()
-            for i in range(n_users):
-                memory.remember_user(f"User{i}", {'topic': f'topic{i % 10}'})
-            user_time = time.time() - start_time
-            
-            start_time = time.time()
+            true_w = rng.standard_normal((100, 1)) * 0.2
+            targets = states @ true_w
+
+            t0 = time.perf_counter()
+            errors = [learner.update(states[i], targets[i]) for i in range(n_samples)]
+            learn_s = time.perf_counter() - t0
+            w_chol = learner.get_output_weights()
+            chol_mse = float(np.mean((states @ w_chol - targets) ** 2))
+
+            n_facts = 100 if self.quick_mode else 400
+            t0 = time.perf_counter()
             for i in range(n_facts):
-                memory.learn_fact(f"Hecho número {i} sobre el tema {i % 20}")
-            fact_time = time.time() - start_time
-            
-            # Test 3: Búsqueda
-            start_time = time.time()
+                memory.learn_fact(f"Hecho verificado {i} del dominio {i % 15}")
+            fact_s = time.perf_counter() - t0
+
+            t0 = time.perf_counter()
             for _ in range(100):
-                memory.search_facts("tema 5")
-            search_time = time.time() - start_time
-            
-            results['memory'] = {
-                'users_stored': n_users,
-                'user_time_ms': user_time * 1000,
-                'users_per_sec': n_users / user_time,
-                'facts_stored': n_facts,
-                'fact_time_ms': fact_time * 1000,
-                'facts_per_sec': n_facts / fact_time,
-                'searches': 100,
-                'search_time_ms': search_time * 1000,
-                'searches_per_sec': 100 / search_time
+                memory.search_facts("dominio 5")
+            search_s = time.perf_counter() - t0
+
+            res = {
+                "online_learning": {
+                    "samples": n_samples,
+                    "samples_per_sec": n_samples / max(learn_s, 1e-9),
+                    "initial_mse": float(np.mean(errors[:25])),
+                    "final_mse": float(np.mean(errors[-25:])),
+                },
+                "memory": {
+                    "facts_stored": n_facts,
+                    "facts_per_sec": n_facts / max(fact_s, 1e-9),
+                    "searches_per_sec": 100.0 / max(search_s, 1e-9),
+                },
             }
-        
-        # Mostrar resultados
-        print("  Aprendizaje Online:")
-        print(f"    • {results['online_learning']['samples']} muestras en {results['online_learning']['time_s']:.2f}s")
-        print(f"    • {results['online_learning']['samples_per_sec']:.0f} muestras/segundo")
-        
-        print("\n  Memoria a Largo Plazo:")
-        print(f"    • {results['memory']['users_stored']} usuarios: {results['memory']['users_per_sec']:.0f}/s")
-        print(f"    • {results['memory']['facts_stored']} hechos: {results['memory']['facts_per_sec']:.0f}/s")
-        print(f"    • Búsqueda: {results['memory']['searches_per_sec']:.0f} búsquedas/s")
-        
-        self.results['benchmarks']['learning_system'] = results
-        return results
-    
-    def benchmark_image_generation(self) -> Dict[str, Any]:
-        """Benchmark de generación de imágenes."""
-        print_header("BENCHMARK 6: Generación de Imágenes Neurales")
-        
-        try:
-            from PIL import Image
-            import hashlib
-            
-            results = {
-                'styles_tested': 0,
-                'avg_generation_time_ms': 0,
-                'unique_hashes': set(),
-                'size': 256
-            }
-            
-            times = []
-            
-            # Simular generación de imágenes (sin servidor)
-            rng_img = np.random.default_rng(42)
-            for _ in range(5 if self.quick_mode else 10):
-                start_time = time.time()
-                
-                # Generar imagen simple basada en ruido
-                size = 256
-                img_array = rng_img.integers(0, 255, (size, size, 3), dtype=np.uint8)
-                img = Image.fromarray(img_array, 'RGB')
-                
-                gen_time = (time.time() - start_time) * 1000
-                times.append(gen_time)
-                
-                # Hash de la imagen para verificar unicidad
-                img_hash = hashlib.md5(img.tobytes()).hexdigest()[:8]
-                results['unique_hashes'].add(img_hash)
-            
-            results['styles_tested'] = len(times)
-            results['avg_generation_time_ms'] = np.mean(times)
-            results['unique_images'] = len(results['unique_hashes'])
-            results['uniqueness_rate'] = results['unique_images'] / results['styles_tested'] * 100
-            
-            del results['unique_hashes']  # No serializable
-            
-            print(f"  Imágenes generadas: {results['styles_tested']}")
-            print(f"  Tiempo promedio: {results['avg_generation_time_ms']:.1f} ms")
-            print(f"  Imágenes únicas: {results['unique_images']} ({results['uniqueness_rate']:.0f}%)")
-            print(f"  Tamaño: {results['size']}x{results['size']} RGB")
-            
-        except ImportError:
-            results = {'error': 'PIL no disponible'}
-            print("  [WARN] PIL no disponible para benchmark de imágenes")
-        
-        self.results['benchmarks']['image_generation'] = results
-        return results
-    
+
+        print(
+            f"  OnlineLearner: {res['online_learning']['samples_per_sec']:.0f} muestras/s | "
+            f"MSE {res['online_learning']['initial_mse']:.4f} -> {res['online_learning']['final_mse']:.4f}"
+        )
+        print(
+            f"  LongTermMemory: {res['memory']['facts_per_sec']:.0f} hechos/s | "
+            f"{res['memory']['searches_per_sec']:.0f} búsquedas/s"
+        )
+        self.results["benchmarks"]["learning_system"] = res
+        return res
+
+    # ── 10. Real EgregorArtist Procedural Telemetry ────────────────────────────
+    def benchmark_procedural_telemetry(self) -> Dict[str, Any]:
+        print_header("BENCHMARK 10: Telemetría Visual Procedural (EgregorArtist)")
+
+        artist = EgregorArtist(canvas_width=800, canvas_height=600, random_state=42)
+        moods = list(EgregorMood)
+        iters = 20 if self.quick_mode else 100
+
+        t0 = time.perf_counter()
+        hashes = set()
+        for k in range(iters):
+            mood = moods[k % len(moods)]
+            style = artist.generate({"mood": mood, "coherence": (k % 10) / 10.0})
+            digest = hashlib.sha256(
+                json.dumps(style.to_dict(), sort_keys=True).encode("utf-8")
+            ).hexdigest()[:10]
+            hashes.add(digest)
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+
+        res = {
+            "frames_generated": iters,
+            "avg_generation_time_ms": elapsed_ms / iters,
+            "frames_per_sec": iters / max(elapsed_ms / 1000.0, 1e-9),
+            "unique_styles": len(hashes),
+        }
+        print(
+            f"  EgregorArtist: {res['frames_per_sec']:.0f} estilos/s "
+            f"({res['avg_generation_time_ms']:.3f} ms/estilo, {res['unique_styles']} configuraciones únicas)"
+        )
+        self.results["benchmarks"]["procedural_telemetry"] = res
+        return res
+
+    # ── 11. Chat Intent Throughput ───────────────────────────────────────────
     def benchmark_chat_system(self) -> Dict[str, Any]:
-        """Benchmark del sistema de chat."""
-        print_header("BENCHMARK 7: Sistema de Chat")
-        
-        # Simular detección de intenciones
+        print_header("BENCHMARK 11: Throughput de Detección de Intenciones")
+
         test_messages = [
             "Hola, ¿cómo estás?",
             "¿Quién eres?",
             "¿Qué puedes hacer?",
-            "Genera una imagen de un atardecer",
-            "Soy Jeremy, tu creador",
-            "Cuéntame un chiste",
+            "Genera una visualización del enjambre",
             "¿Cuál es tu filosofía?",
             "Gracias por tu ayuda",
             "Adiós",
-            "¿Qué piensas sobre la inteligencia artificial?",
-        ] * (2 if self.quick_mode else 5)
-        
-        # Patrones de intención simplificados
+        ] * (10 if self.quick_mode else 50)
+
         patterns = {
-            'saludo': ['hola', 'hi', 'hey', 'buenos días'],
-            'estado': ['cómo estás', 'como estas'],
-            'nombre': ['quién eres', 'quien eres'],
-            'capacidad': ['qué puedes', 'que puedes'],
-            'imagen': ['genera', 'crea', 'dibuja'],
-            'creador': ['soy tu creador', 'te creé'],
-            'chiste': ['chiste', 'broma'],
-            'filosofia': ['filosofía', 'filosofia', 'piensas'],
-            'agradecimiento': ['gracias', 'thanks'],
-            'despedida': ['adiós', 'adios', 'bye'],
+            "saludo": ["hola", "buenos días"],
+            "estado": ["cómo estás", "como estas"],
+            "nombre": ["quién eres", "quien eres"],
+            "capacidad": ["qué puedes", "que puedes"],
+            "visualizacion": ["genera", "visualización"],
+            "filosofia": ["filosofía", "filosofia"],
+            "agradecimiento": ["gracias"],
+            "despedida": ["adiós", "adios"],
         }
-        
-        def detect_intent(message):
-            message_lower = message.lower()
-            for intent, keywords in patterns.items():
-                for keyword in keywords:
-                    if keyword in message_lower:
-                        return intent
-            return 'default'
-        
-        start_time = time.time()
-        intent_counts = {}
+
+        t0 = time.perf_counter()
+        counts: Dict[str, int] = {}
         for msg in test_messages:
-            intent = detect_intent(msg)
-            intent_counts[intent] = intent_counts.get(intent, 0) + 1
-        detection_time = (time.time() - start_time) * 1000
-        
-        results = {
-            'messages_processed': len(test_messages),
-            'detection_time_ms': detection_time,
-            'messages_per_sec': len(test_messages) / (detection_time / 1000),
-            'avg_latency_ms': detection_time / len(test_messages),
-            'intents_detected': intent_counts,
-            'unique_intents': len(intent_counts)
+            low = msg.lower()
+            matched = "default"
+            for intent, kws in patterns.items():
+                if any(k in low for k in kws):
+                    matched = intent
+                    break
+            counts[matched] = counts.get(matched, 0) + 1
+        det_ms = (time.perf_counter() - t0) * 1000.0
+
+        res = {
+            "messages_processed": len(test_messages),
+            "detection_time_ms": det_ms,
+            "messages_per_sec": len(test_messages) / max(det_ms / 1000.0, 1e-9),
+            "avg_latency_ms": det_ms / len(test_messages),
         }
-        
-        print(f"  Mensajes procesados: {results['messages_processed']}")
-        print(f"  Tiempo total: {results['detection_time_ms']:.2f} ms")
-        print(f"  Throughput: {results['messages_per_sec']:.0f} mensajes/segundo")
-        print(f"  Latencia promedio: {results['avg_latency_ms']:.3f} ms")
-        print(f"  Intenciones únicas: {results['unique_intents']}")
-        
-        self.results['benchmarks']['chat_system'] = results
-        return results
-    
+        print(
+            f"  Chat Intent: {res['messages_per_sec']:.0f} msg/s "
+            f"(latencia media {res['avg_latency_ms']:.4f} ms)"
+        )
+        self.results["benchmarks"]["chat_system"] = res
+        return res
+
     def print_summary(self) -> None:
-        """Imprime resumen final del benchmark."""
-        print("\n" + "=" * 70)
-        print(" RESUMEN EJECUTIVO - PROYECTO EÓN")
-        print("=" * 70)
-        
-        benchmarks = self.results['benchmarks']
-        
-        # Extraer métricas clave
-        esn_best = None
-        if 'esn_sizes' in benchmarks:
-            esn_best = min(benchmarks['esn_sizes'], key=lambda x: x['mse'])
-        
-        quant_best = None
-        if 'quantization' in benchmarks:
-            quant_efficient = [q for q in benchmarks['quantization'] if q['bits'] < 64]
-            if quant_efficient:
-                quant_best = max(quant_efficient, key=lambda x: x['accuracy_retained'])
-        
-        tinylm_stats = None
-        if 'tinylm' in benchmarks and benchmarks['tinylm']:
-            tinylm_stats = benchmarks['tinylm'][0]
-        
-        learning_stats = benchmarks.get('learning_system', {})
-        chat_stats = benchmarks.get('chat_system', {})
-        
-        print("""
-┌─────────────────────────────────────────────────────────────────────┐
-│                        MÉTRICAS CLAVE                               │
-├─────────────────────────────────────────────────────────────────────┤
-│                                                                     │
-│  📊 ESN (Echo State Network):                                       │""")
-        
-        if esn_best:
-            print(f"""│     • Mejor MSE: {esn_best['mse']:.6f} con {esn_best['n_reservoir']} neuronas            │
-│     • Memoria mínima: {format_bytes(esn_best['memory_bytes']):<10}                               │
-│     • Velocidad: {esn_best['predictions_per_sec']:.0f} predicciones/segundo                  │""")
-        
-        print("""│                                                                     │
-│  🔧 Cuantización:                                                   │""")
-        
-        if quant_best:
-            print(f"""│     • {quant_best['name']:<15} retiene {quant_best['accuracy_retained']:.1f}% de precisión        │
-│     • Compresión: {quant_best['compression_ratio']:.1f}x                                        │""")
-        
-        print("""│                                                                     │
-│  📝 TinyLMv2 (Modelo de Lenguaje):                                  │""")
-        
-        if tinylm_stats:
-            print(f"""│     • Vocabulario: {tinylm_stats['vocab_size']} palabras                              │
-│     • Precisión: {tinylm_stats['accuracy']:.1f}%                                       │
-│     • Generación: {tinylm_stats['tokens_per_sec']:.1f} tokens/segundo                       │""")
-        
-        print("""│                                                                     │
-│  🧠 Sistema de Aprendizaje:                                         │""")
-        
-        if 'online_learning' in learning_stats:
-            ol = learning_stats['online_learning']
-            print(f"""│     • Aprendizaje online: {ol['samples_per_sec']:.0f} muestras/segundo              │""")
-        
-        if 'memory' in learning_stats:
-            mem = learning_stats['memory']
-            print(f"""│     • Memoria: {mem['facts_per_sec']:.0f} hechos/s, {mem['searches_per_sec']:.0f} búsquedas/s          │""")
-        
-        print("""│                                                                     │
-│  💬 Sistema de Chat:                                                │""")
-        
-        if chat_stats:
-            print(f"""│     • Throughput: {chat_stats['messages_per_sec']:.0f} mensajes/segundo                   │
-│     • Latencia: {chat_stats['avg_latency_ms']:.3f} ms por mensaje                       │""")
-        
-        print("""│                                                                     │
-├─────────────────────────────────────────────────────────────────────┤
-│  CONCLUSIÓN:                                                        │
-│  Eón demuestra que la inteligencia puede emerger con recursos       │
-│  mínimos. El sistema completo opera con <100KB de memoria,          │
-│  aprendizaje en tiempo real, y procesamiento de miles de            │
-│  operaciones por segundo.                                           │
-│                                                                     │
-│  "La Nada es Todo" - El reservoir aleatorio contiene toda la        │
-│  computación necesaria.                                             │
-└─────────────────────────────────────────────────────────────────────┘
-        """)
-    
+        print("\n" + "=" * 74)
+        print(" RESUMEN EJECUTIVO — PROYECTO EÓN v2.6.0")
+        print("=" * 74)
+        b = self.results["benchmarks"]
+        if "esn_sizes" in b and b["esn_sizes"]:
+            best = min(b["esn_sizes"], key=lambda x: x["mse"])
+            print(f"  • ESN Core (N={best['n_reservoir']}): MSE={best['mse']:.6f}, {best['predictions_per_sec']:.0f} pred/s")
+        if "orthogonal_memory" in b:
+            om = b["orthogonal_memory"]
+            print(f"  • Orthogonal Cayley (N=50): MC={om['orthogonal_mc']:.2f} ({om['gain_ratio']:.2f}x vs Sparse)")
+        if "eon2c_bit_exact" in b and "q1.14" in b["eon2c_bit_exact"]:
+            q14 = b["eon2c_bit_exact"]["q1.14"]
+            print(f"  • eon2c Q1.14 (N=32): MSE vs f64={q14['mse_vs_float64']:.2e}, Flash={q14['flash_total_bytes']} B, SRAM={q14['sram_persistent_bytes']} B")
+        if "event_gate" in b:
+            eg = b["event_gate"]
+            print(f"  • Event Gate: Duty={eg['duty_cycle']*100:.1f}%, MAC savings={eg['compute_savings_pct']:.1f}%, {eg['energy_per_active_inference_uj']:.3f} uJ/inf")
+        if "edge_mesh" in b:
+            em = b["edge_mesh"]
+            print(f"  • Edge Mesh: Delta-RLE={em['delta_payload_bytes']} B payload, LoRa ADR={em['lora_energy_reduction_x']:.1f}x menos energía")
+        print("=" * 74 + "\n")
+
     def export_results(self, filepath: str) -> None:
-        """Exporta resultados a JSON."""
-        with open(filepath, 'w', encoding='utf-8') as f:
-            json.dump(self.results, f, indent=2, ensure_ascii=False, default=str)
-        print(f"\n  Resultados exportados a: {filepath}")
+        with open(filepath, "w", encoding="utf-8") as fh:
+            json.dump(self.results, fh, indent=2, ensure_ascii=False, default=str)
+        print(f"  Resultados exportados a: {filepath}")
 
 
 def main() -> Dict[str, Any]:
-    parser = argparse.ArgumentParser(description='Benchmark integral de Proyecto Eón')
-    parser.add_argument('--quick', action='store_true', help='Modo rápido (menos muestras)')
-    parser.add_argument('--export', type=str, help='Exportar resultados a archivo JSON')
-    
+    parser = argparse.ArgumentParser(description="Benchmark integral v2.6 de Proyecto Eón")
+    parser.add_argument("--quick", action="store_true", help="Modo rápido")
+    parser.add_argument("--export", type=str, help="Exportar resultados a JSON")
     args = parser.parse_args()
-    
+
     suite = BenchmarkSuite(quick_mode=args.quick)
     results = suite.run_all()
-    
     if args.export:
         suite.export_results(args.export)
-    
     return results
 
 

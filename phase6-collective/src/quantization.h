@@ -53,4 +53,40 @@ int quantize_1bit_msb(const float *weights, int count, uint8_t *output);
 void dequantize_1bit_msb(const uint8_t *input, int count, float *weights,
                          float scale);
 
+/* ============================================================
+ * COMPRESIÓN DELTA-RLE SOBRE MÁSCARA XOR 1-BIT (ROADMAP 15.1)
+ * ============================================================ */
+
+#define EON_DELTA_MODE_RAW 0x00u
+#define EON_DELTA_MODE_RLE 0x01u
+
+/**
+ * @brief Codifica el delta XOR + RLE (LEB128 gaps) entre dos buffers 1-bit MSB-first.
+ *        Selecciona automáticamente RAW (0x00) si RLE no ahorra espacio.
+ *        Compatible bit-a-bit con `encode_delta_rle_payload()` en Python.
+ *
+ * @param prev_packed Buffer 1-bit previo (ceil(count/8) bytes).
+ * @param new_packed Buffer 1-bit nuevo (ceil(count/8) bytes).
+ * @param count Número total de pesos.
+ * @param out_buf Buffer de salida para el payload delta.
+ * @param out_capacity Capacidad en bytes de out_buf (mínimo ceil(count/8) + 1).
+ * @return Número de bytes escritos, o -1 en caso de error / capacidad insuficiente.
+ */
+int encode_delta_rle_1bit(const uint8_t *prev_packed, const uint8_t *new_packed,
+                          int count, uint8_t *out_buf, size_t out_capacity);
+
+/**
+ * @brief Decodifica un payload delta RLE/RAW y reconstruye el buffer 1-bit MSB-first.
+ *        Compatible bit-a-bit con `decode_delta_rle_payload()` en Python.
+ *
+ * @param prev_packed Buffer 1-bit previo (ceil(count/8) bytes).
+ * @param delta_buf Payload delta recibido.
+ * @param delta_len Longitud en bytes de delta_buf.
+ * @param count Número total de pesos.
+ * @param out_packed Buffer de salida reconstruido (ceil(count/8) bytes).
+ * @return 0 si éxito, -1 si el payload está corrupto o truncado.
+ */
+int decode_delta_rle_1bit(const uint8_t *prev_packed, const uint8_t *delta_buf,
+                          size_t delta_len, int count, uint8_t *out_packed);
+
 #endif

@@ -117,7 +117,7 @@ class GeneticMiner:
         self.archaeologist_samples = archaeologist_samples
         self.fertile_bias = fertile_bias
 
-        self._rng = np.random.RandomState(random_state)
+        self._rng = np.random.default_rng(random_state)
         self._history: List[dict] = []
         self._archaeologist: Optional[SeedArchaeologist] = None
         self._fertile_regions: List[Tuple[int, int]] = []
@@ -133,7 +133,7 @@ class GeneticMiner:
 
     def _init_population_random(self) -> List[int]:
         """Genera población inicial completamente aleatoria."""
-        seeds = self._rng.randint(
+        seeds = self._rng.integers(
             self._SEED_MIN, self._SEED_MAX + 1, size=self.population_size
         ).tolist()
         return seeds
@@ -142,7 +142,9 @@ class GeneticMiner:
         """Genera población inicial usando mapas de fertilidad."""
         # Inicializar arqueólogo si no existe
         if self._archaeologist is None:
-            self._archaeologist = SeedArchaeologist(vault, random_state=self._rng.randint(0, 2**32))
+            self._archaeologist = SeedArchaeologist(
+                vault, random_state=int(self._rng.integers(0, 2**32))
+            )
 
         # Crear mapa de fertilidad
         landscape = self._archaeologist.create_landscape_map(
@@ -163,13 +165,13 @@ class GeneticMiner:
         # Generar semillas en regiones fértiles
         if self._fertile_regions:
             for _ in range(n_fertile):
-                region = self._rng.choice(self._fertile_regions)
-                start, end = region
-                seed = self._rng.randint(start, end + 1)
+                region_idx = int(self._rng.integers(0, len(self._fertile_regions)))
+                start, end = self._fertile_regions[region_idx]
+                seed = int(self._rng.integers(start, end + 1))
                 seeds.append(seed)
 
         # Generar semillas aleatorias para el resto
-        random_seeds = self._rng.randint(
+        random_seeds = self._rng.integers(
             self._SEED_MIN, self._SEED_MAX + 1, size=n_random
         ).tolist()
         seeds.extend(random_seeds)
@@ -209,7 +211,7 @@ class GeneticMiner:
         hijo1 = bits altos de p1 + bits bajos de p2
         hijo2 = bits altos de p2 + bits bajos de p1
         """
-        point = int(self._rng.randint(1, 31))   # bits 1..30
+        point = int(self._rng.integers(1, 31))   # bits 1..30
         mask_low = (1 << point) - 1              # bits 0..point-1
         mask_high = self._SEED_MAX ^ mask_low    # bits point..31
 

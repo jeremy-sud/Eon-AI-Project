@@ -439,9 +439,9 @@ cd "Eón Project AI/phase1-foundations/python"
 pip install pytest pytest-asyncio
 python -m pytest tests/ -v
 
-# Resultado: 740 tests Python passing (+ suites C, CMake/CTest y Node.js)
-# - ESN Core & Foundations: 551 tests (Core ESN, Arnoldi/GCV/Lyapunov, U-D RLS, Plasticidad, Cuantización, Anomalías, RNG, etc.)
-# - Mente Colectiva (Collective Mind): 63 tests (Conexiones distribuidas, Quantum Sync, Marca de agua neural)
+# Resultado: 761 tests Python passing (+ suites C99 test_core/test_aeon/test_roadmap_c, CMake/CTest y Node.js)
+# - ESN Core & Foundations: 558 tests (Core ESN, Arnoldi/GCV/Lyapunov, U-D RLS, Plasticidad, Cuantización, eon2c 0-LSB, Event Gate, etc.)
+# - Mente Colectiva (Collective Mind): 77 tests (Delta-RLE C-interop, FedAvg P2P, Ed25519/OTA, LoRa ADR, Quantum Sync, Watermark)
 # - Modelo de Lenguaje (TinyLMv2 & Attention): 54 tests
 # - Web & Dashboard: 72 tests
 ```
@@ -470,24 +470,24 @@ El desarrollo de Eón evoluciona desde sus fundamentos hacia el estándar indust
 
 ### 🚀 Nuevas Fases de Ingeniería Matemática (v2.5 – v3.5)
 
-- [x] **Fase 13 (v2.5): Control Numérico y Estabilidad Dinámica** *(Completada)*
+- [x] **Fase 13 (v2.5): Control Numérico y Estabilidad Dinámica** *(Completada — Python & C99)*
   - [x] Monitor online de estabilidad: Exponente máximo y espectro de Lyapunov exacto (Benettin QR) + guardián espectral Arnoldi-Krylov y ESP efectiva *leaky*.
   - [x] Optimización analítica de Capacidad de Memoria ($MC$) insesgada (Cholesky único + Dambre) acoplada a autocorrelación FFT Wiener-Khinchin.
-  - [x] Recursive Least Squares (RLS) con factorización U-D Bierman-Thornton vectorizada, protección anti-windup e integración en `StreamingESN`.
+  - [x] Recursive Least Squares (RLS) con factorización U-D Bierman-Thornton (Python `ud_rls.py` y puerto C99 `libAeon_rls_ud.c` con olvido direccional anti-windup).
   - [x] Reservoirs ortogonales estrictos mediante transformación de Cayley, selección Tikhonov GCV-SVD, activación racional Padé [5/4] en C/JS/Arduino y cuantización simétrica ACIQ.
-- [ ] **Fase 14 (v2.6): Aceleración DSP Hardware y Optimización SIMD**
-  - [ ] Vectorización CMSIS-DSP para ARM Cortex-M4/M7/M33 (`__SMLAD`, `arm_dot_prod_q15`), reduciendo inferencia a $< 8.4$ µs y $0.00042$ µJ.
-  - [ ] Extensiones vectoriales ESP32-S3 (ESP-DSP PIE) con arquitectura asimétrica de doble núcleo.
-  - [ ] Aritmética Block Floating Point (BFP Q1.14) con retención de precisión del 98% vs float64.
-  - [ ] Despertar por evento neuromórfico (interrupción de derivada analógica para autonomía $> 5$ años).
-- [ ] **Fase 15 (v2.7): Edge Mesh Distribuido, Sincronización y OTA Seguro**
-  - [ ] Compresión diferencial Delta-RLE para sincronización LoRa (payload reducido de 21B a 4–6B, duplicando autonomía con radio activa).
-  - [ ] Federated Averaging descentralizado (Decentralized FedAvg) sobre consenso binario 1-bit en enjambre sin servidor central.
-  - [ ] Verificación criptográfica Ed25519 integrada para binarios OTA y paquetes de sincronización de pesos.
-  - [ ] Adaptive Data Rate (ADR) para LoRa según SNR/RSSI.
-- [ ] **Fase 16 (v3.0): Tooling de Producción, Interoperabilidad y Certificación**
-  - [ ] Compilador `eon2c` AOT: Generador de código C99 puro estático con matrices en Flash ROM (zero RAM footprint).
-  - [ ] Harness de co-simulación bit-exact (Python ↔ C) validado en CI/CD con QEMU ARM.
+- [ ] **Fase 14 (v2.6): Aceleración DSP Hardware y Optimización SIMD** *(Software & C99 completados; pendiente HIL en silicio)*
+  - [x] Hook de vectorización CMSIS-DSP (`-DAEON_USE_CMSIS_DSP` → `arm_dot_prod_q15` / `__SMLAD` en `libAeon_bfp.c`), proyectando inferencia $< 8.4$ µs y $0.42$ µJ ($N=50$ @ 80 MHz, 50 mW); pendiente validación en placa STM32F4.
+  - [ ] Extensiones vectoriales ESP32-S3 (ESP-DSP PIE) con arquitectura asimétrica de doble núcleo *(requiere hardware físico ESP32-S3)*.
+  - [x] Aritmética Block Floating Point **BFP Q1.14** (`libAeon_bfp.{h,c}`): `tanh` Padé [5/4] + reducción de rango ($< 0.71\text{ LSB}$), MSE `0.000001` vs Q8.8 `0.000014` (14× mejora) en `1,236 B` RAM.
+  - [x] Compuerta neuromórfica Event-Driven (`aeon_event_gate_t` en C99 y `NeuromorphicEventGate` en Python: **92.9% ahorro de MACs**, CR2032 `129.5 d → 447.0 d`); pendiente interrupción analógica externa.
+- [ ] **Fase 15 (v2.7): Edge Mesh Distribuido, Sincronización y OTA Seguro** *(Python & C99 completados; pendiente firmware ESP32/LoRa físico)*
+  - [x] Compresión diferencial **Delta-RLE** bit-a-bit Python↔C (`protocol_1bit.py` y `quantization.c`: `6 B` payload para 128 pesos @ 3% deriva, `2 B` para 0 flips).
+  - [x] Federated Averaging descentralizado (**Decentralized FedAvg**) sobre consenso 1-bit P2P con pesos Metropolis-Hastings y Error-Feedback (`mesh_consensus.py`, sin servidor central).
+  - [x] Verificación criptográfica **Ed25519** para paquetes 1-bit, sobres `b"ES1"` y manifiestos OTA (`crypto_auth.py`, 97 µs firma / 257 µs verificación).
+  - [x] **LoRa Adaptive Data Rate (ADR)** con fórmula exacta Semtech AN1200.22 (`lora_adr.py`, **40× menos energía TX** SF11 full → SF7 Delta-RLE).
+- [ ] **Fase 16 (v3.0): Tooling de Producción, Interoperabilidad y Certificación** *(16.1 y 16.2 completados)*
+  - [x] Compilador AOT **`eon2c`** (`compiler/eon2c.py`): C99 puro cero dependencias (`-Wall -Wextra -Werror -pedantic -std=c99`), CSR en Flash ROM (`3.18 KB`), SRAM persistente **`64 B`** ($N=32$).
+  - [x] Simulador y co-verificación bit-exacta Python ↔ GCC C99 (`bit_exact_simulator.py`): **0 LSB de discrepancia** en Q8.8 y Q1.14 (`MSE = 2.20e-8` vs float64); pendiente CI sobre QEMU ARM.
   - [ ] Certificación formal en la suite MLCommons / TinyML Perf (Mackey-Glass, IMS Bearings, MIT-BIH ECG).
   - [ ] Módulos oficiales para Zephyr RTOS y MicroPython/CircuitPython.
 

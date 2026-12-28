@@ -314,7 +314,7 @@ class AnomalyDetector:
             for callback in self._callbacks:
                 try:
                     callback(event)
-                except Exception as e:
+                except (TypeError, ValueError, RuntimeError, KeyError, AttributeError) as e:
                     logger.error(f"Error en callback: {e}")
         
         return is_anomaly, z_score, event

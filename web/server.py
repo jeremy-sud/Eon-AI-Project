@@ -49,7 +49,7 @@ try:
     from egregore_art import EgregorArtist
     _egregore_artist = EgregorArtist(random_state=42)
     _artist_available = True
-except Exception as _artist_err:
+except (ImportError, ValueError, RuntimeError, OSError) as _artist_err:
     _egregore_artist = None
     _artist_available = False
     logger.warning(f"EgregorArtist no disponible: {_artist_err}")
@@ -245,7 +245,7 @@ try:
     _anomaly_detector = AnomalyDetector(_aeon_instance.esn, threshold_sigma=3.0)
     _anomaly_detector.fit_baseline(normal_data.reshape(-1, 1))
     logger.info("Detector de anomalías calibrado")
-except Exception as e:
+except (ImportError, ValueError, RuntimeError, np.linalg.LinAlgError) as e:
     logger.warning(f"Error inicializando detector de anomalías: {e}")
     _anomaly_detector = None
 
@@ -255,7 +255,7 @@ try:
     logger.info("Inicializando Oráculo I-Ching Neural...")
     _iching_oracle = create_oracle(reservoir_size=64, pretrained=True, random_state=42)
     logger.info("Oráculo I-Ching listo para consultas")
-except Exception as e:
+except (ImportError, ValueError, RuntimeError, np.linalg.LinAlgError) as e:
     logger.warning(f"Error inicializando Oráculo I-Ching: {e}")
     _iching_oracle = None
 

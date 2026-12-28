@@ -131,6 +131,31 @@ int main(void) {
          matching_signs, n_weights,
          (float)matching_signs * 100.0f / (float)n_weights, mse);
 
+  /* Verificación Delta-RLE (Roadmap 15.1): simular 3% de deriva en signos */
+  float drifted[100];
+  memcpy(drifted, weights, sizeof(weights));
+  drifted[5] = -drifted[5];
+  drifted[42] = -drifted[42];
+  drifted[91] = -drifted[91];
+
+  uint8_t new_packed[16];
+  uint8_t delta_buf[32];
+  uint8_t recon_packed[16];
+  quantize_1bit_msb(drifted, n_weights, new_packed);
+  int delta_len = encode_delta_rle_1bit(packet + HEADER_SIZE, new_packed,
+                                        n_weights, delta_buf, sizeof(delta_buf));
+  if (delta_len <= 0 ||
+      decode_delta_rle_1bit(packet + HEADER_SIZE, delta_buf, (size_t)delta_len,
+                            n_weights, recon_packed) != 0 ||
+      memcmp(new_packed, recon_packed, payload_size) != 0) {
+    fprintf(stderr, "FAIL: Delta-RLE C round-trip mismatch\n");
+    free(packet);
+    return 1;
+  }
+  printf("\n[Delta-RLE] 3 flips / %d weights -> payload=%d bytes (vs %zu bytes "
+         "full 1-bit) [PASS]\n",
+         n_weights, delta_len, payload_size);
+
   free(packet);
   return 0;
 }

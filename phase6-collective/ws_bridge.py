@@ -344,7 +344,7 @@ class MQTTWebSocketBridge:
                         "data": circadian_state.to_dict(),
                         "timestamp": datetime.now().isoformat()
                     })
-                except Exception as e:
+                except (OSError, RuntimeError, ValueError, TypeError, AttributeError) as e:
                     print(f"⚠️  Error en update circadian: {e}")
             
             await asyncio.sleep(10)  # Update cada 10 segundos

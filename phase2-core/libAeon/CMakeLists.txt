@@ -50,7 +50,11 @@ endif()
 # ==========================================
 # Library Target: aeon
 # ==========================================
-add_library(aeon STATIC libAeon.c)
+add_library(aeon STATIC
+    libAeon.c
+    libAeon_rls_ud.c
+    libAeon_bfp.c
+)
 
 # Define compile definitions for the library
 target_compile_definitions(aeon PUBLIC
@@ -90,4 +94,11 @@ if(UNIX AND NOT APPLE)
 endif()
 
 add_test(NAME CoreRegressionTest COMMAND test_aeon)
+
+add_executable(test_roadmap_c ../tests/test_roadmap_c.c)
+target_link_libraries(test_roadmap_c PRIVATE aeon)
+if(UNIX AND NOT APPLE)
+    target_link_libraries(test_roadmap_c PRIVATE m)
+endif()
+add_test(NAME RoadmapC99Test COMMAND test_roadmap_c)
 

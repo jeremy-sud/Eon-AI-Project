@@ -71,12 +71,12 @@ class TinyAttention:
         self.init_scale = init_scale
         self.causal = causal
 
-        rng = np.random.RandomState(random_state)
+        rng = np.random.default_rng(random_state)
 
         # Matrices de proyección — corazón del mecanismo
-        self.W_q: np.ndarray = rng.randn(dim, dim).astype(np.float64) * init_scale
-        self.W_k: np.ndarray = rng.randn(dim, dim).astype(np.float64) * init_scale
-        self.W_v: np.ndarray = rng.randn(dim, dim).astype(np.float64) * init_scale
+        self.W_q: np.ndarray = rng.standard_normal((dim, dim)).astype(np.float64) * init_scale
+        self.W_k: np.ndarray = rng.standard_normal((dim, dim)).astype(np.float64) * init_scale
+        self.W_v: np.ndarray = rng.standard_normal((dim, dim)).astype(np.float64) * init_scale
 
         # Escala para estabilizar gradientes (Vaswani et al., 2017)
         self._scale: float = float(np.sqrt(dim))

@@ -12,15 +12,19 @@ Este módulo implementa el aprendizaje real de Eón:
 (c) 2024 SenseLab - Build with Sense
 """
 
+import logging
 import os
 import json
 import time
 import threading
 import hashlib
 import numpy as np
+from scipy.linalg import cho_factor, cho_solve
 from datetime import datetime
 from typing import Dict, List, Optional, Any
 from collections import deque
+
+logger = logging.getLogger(__name__)
 
 
 class OnlineLearner:
@@ -39,19 +43,22 @@ class OnlineLearner:
         self.regularization = regularization
         
         # Matriz de correlación para actualización incremental
-        # P = (X^T X + λI)^(-1) - necesitamos acumular esto
-        self._correlation_matrix = np.eye(n_reservoir) * regularization
-        self._cross_correlation = np.zeros((n_reservoir, n_outputs))
+        # A = X^T X + λI (simétrica definida positiva)
+        self._correlation_matrix = np.eye(n_reservoir, dtype=np.float64) * regularization
+        self._cross_correlation = np.zeros((n_reservoir, n_outputs), dtype=np.float64)
+        self._W_out = np.zeros((n_reservoir, n_outputs), dtype=np.float64)
         
         # Estadísticas
         self.samples_learned = 0
         self.total_error = 0.0
+        self.last_error = 0.0
         self.learning_history = []
         
     def update(self, reservoir_state: np.ndarray, target: np.ndarray, 
                feedback_weight: float = 1.0) -> float:
         """
-        Actualiza W_out con una nueva muestra.
+        Actualiza W_out con una nueva muestra usando acumulación normal
+        para Cholesky y seguimiento online NLMS para cálculo real del error.
         
         Args:
             reservoir_state: Estado actual del reservoir (n_reservoir,)
@@ -59,39 +66,57 @@ class OnlineLearner:
             feedback_weight: Peso del feedback (1.0 = normal, >1 = reforzar, <1 = debilitar)
             
         Returns:
-            Error de predicción
+            Error cuadrático medio (MSE) de predicción a priori en esta muestra.
         """
-        x = reservoir_state.reshape(-1, 1)  # (n_reservoir, 1)
-        y = target.reshape(-1, 1)  # (n_outputs, 1)
+        x = np.asarray(reservoir_state, dtype=np.float64).reshape(self.n_reservoir, 1)
+        y_flat = np.asarray(target, dtype=np.float64).ravel()
+        if y_flat.size < self.n_outputs:
+            y_flat = np.pad(y_flat, (0, self.n_outputs - y_flat.size))
+        elif y_flat.size > self.n_outputs:
+            y_flat = y_flat[:self.n_outputs]
+        y = y_flat.reshape(self.n_outputs, 1)
+
+        # Error a priori con el estimador online actual
+        y_hat = self._W_out.T @ x  # (n_outputs, 1)
+        err = y - y_hat
+        pred_mse = float(np.mean(err ** 2))
         
-        # Actualización RLS (Recursive Least Squares) simplificada
-        # Acumular correlaciones
-        weight = self.learning_rate * feedback_weight
-        self._correlation_matrix += weight * np.dot(x, x.T)
-        self._cross_correlation += weight * np.dot(x, y.T)
+        # Acumular ecuaciones normales ponderadas (S^T S + λI, S^T Y)
+        weight = max(1e-6, float(self.learning_rate * feedback_weight))
+        self._correlation_matrix += weight * (x @ x.T)
+        self._cross_correlation += weight * (x @ y.T)
+
+        # Actualización online NLMS estable O(N * M) para seguimiento inmediato
+        norm_sq = float(np.dot(x.ravel(), x.ravel()))
+        nlms_step = min(1.0, weight) / (norm_sq + max(self.regularization, 1e-4))
+        self._W_out += nlms_step * (x @ err.T)
         
         self.samples_learned += 1
+        self.last_error = pred_mse
+        self.total_error += pred_mse
         
         # Log cada 100 muestras
         if self.samples_learned % 100 == 0:
             self.learning_history.append({
                 'samples': self.samples_learned,
+                'mean_error': self.total_error / self.samples_learned,
+                'last_error': pred_mse,
                 'timestamp': time.time()
             })
         
-        return 0.0  # Error placeholder
+        return pred_mse
     
     def get_output_weights(self) -> np.ndarray:
-        """Calcula W_out actual desde las correlaciones acumuladas."""
+        """Calcula W_out actual desde las correlaciones acumuladas vía Cholesky SPD."""
+        A = self._correlation_matrix + self.regularization * np.eye(self.n_reservoir)
+        A = 0.5 * (A + A.T)
         try:
-            # W_out = (X^T X + λI)^(-1) X^T Y
-            output_weights = np.linalg.solve(
-                self._correlation_matrix + self.regularization * np.eye(self.n_reservoir),
-                self._cross_correlation
-            )
+            c, lower = cho_factor(A, lower=True, check_finite=False)
+            output_weights = cho_solve((c, lower), self._cross_correlation, check_finite=False)
+            self._W_out = output_weights.copy()
             return output_weights
         except np.linalg.LinAlgError:
-            return np.zeros((self.n_reservoir, self.n_outputs))
+            return self._W_out.copy()
     
     def apply_to_esn(self, esn) -> bool:
         """Aplica los pesos aprendidos al ESN."""
@@ -101,19 +126,29 @@ class OnlineLearner:
         new_output_weights = self.get_output_weights()
         
         # Mezclar con pesos existentes (si los hay)
-        if esn.W_out is not None:
+        if esn.W_out is not None and esn.W_out.shape == new_output_weights.shape:
             # Promedio ponderado: más peso a los nuevos si hay muchas muestras
             blend = min(0.5, self.samples_learned / 1000)
             esn.W_out = (1 - blend) * esn.W_out + blend * new_output_weights
+        elif esn.W_out is not None and esn.W_out.shape == new_output_weights.T.shape:
+            blend = min(0.5, self.samples_learned / 1000)
+            esn.W_out = (1 - blend) * esn.W_out + blend * new_output_weights.T
         else:
             esn.W_out = new_output_weights
         
         return True
     
     def get_stats(self) -> Dict:
+        mean_err = (
+            self.total_error / self.samples_learned
+            if self.samples_learned > 0
+            else 0.0
+        )
         return {
             'samples_learned': self.samples_learned,
             'correlation_norm': float(np.linalg.norm(self._correlation_matrix)),
+            'mean_error': float(mean_err),
+            'last_error': float(self.last_error),
             'history_length': len(self.learning_history)
         }
 
@@ -538,7 +573,8 @@ class EonLearningSystem:
         
         # Componentes
         n_reservoir = esn.n_reservoir if esn else 100
-        self.learner = OnlineLearner(n_reservoir=n_reservoir)
+        n_outputs = esn.n_outputs if esn and hasattr(esn, 'n_outputs') else 1
+        self.learner = OnlineLearner(n_reservoir=n_reservoir, n_outputs=n_outputs)
         self.memory = LongTermMemory(os.path.join(data_dir, 'long_term_memory.json'))
         self.feedback = FeedbackSystem(os.path.join(data_dir, 'feedback.json'))
         self.consolidation = ConsolidationEngine(self.memory, self.learner)
@@ -649,12 +685,16 @@ class EonLearningSystem:
         return facts
     
     def _text_to_target(self, text: str) -> np.ndarray:
-        """Convierte texto a vector target para aprendizaje."""
-        # Encoding simple basado en caracteres
-        chars = [ord(c) / 255.0 for c in text[:50]]
-        if len(chars) < 50:
-            chars.extend([0.0] * (50 - len(chars)))
-        return np.array(chars[:50])
+        """Convierte texto a vector target con dimensión compatible con OnlineLearner."""
+        dim = self.learner.n_outputs
+        if not text:
+            return np.zeros(dim, dtype=np.float64)
+        chars = [ord(c) / 255.0 for c in text[:max(dim, 50)]]
+        if dim == 1:
+            return np.array([float(np.mean(chars))], dtype=np.float64)
+        if len(chars) < dim:
+            chars.extend([0.0] * (dim - len(chars)))
+        return np.array(chars[:dim], dtype=np.float64)
     
     def record_feedback(self, user_message: str, bot_response: str,
                        is_positive: bool) -> Dict:

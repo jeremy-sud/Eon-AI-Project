@@ -179,23 +179,48 @@ python benchmark_full.py --export results.json
 | `check_numerical_stability()`| Detección de NaN/Inf                 |
 | `ridge_regression()`       | Regresión ridge optimizada             |
 
-## 8. Tests de Regresión
+## 8. Benchmarks Integrales v2.6.0 (Roadmap Fases 13–16 — `benchmark_full.py`)
 
-| Suite                        | Tests | Estado | Cobertura                          |
-|------------------------------|-------|--------|------------------------------------| 
-| test_discovery_paradigm.py   | 30    | ✅     | Core ESN, Genesis, Quantizer       |
-| test_engine_improvements.py  | 34    | ✅     | Utils, validación, optimizaciones  |
-| test_advanced_modules.py     | 28    | ✅     | Poda dinámica, Pipeline, Multi-escala |
-| **Subtotal Core Regresión**  | **92**| **✅** | **0.23s**                          |
-| **Total Ecosistema (v2.4.0)**| **720**| **✅** | **~6m (con excavación y sim.)**    |
+Resultados reproducibles ejecutados con `python3 benchmark_full.py --quick` y `phase2-core/tests/test_roadmap_c.c` (2026-12-28, Python 3.13 + GCC 15.2 `-Wall -Wextra -O2 -std=c99`):
+
+### 8.1 Núcleo C99: BFP Q1.14 vs Q8.8 y U-D RLS con Olvido Direccional
+
+| Módulo C99 (`phase2-core/libAeon`) | Métrica Verificada | Huella RAM |
+|------------------------------------|--------------------|------------|
+| `aeon_bfp_tanh_q14` (Padé [5/4] + halving) | Error máx. abs. `0.000043` (< 0.71 LSB en $[-6, 6]$) | 0 B (estateless) |
+| BFP Q1.14 vs Q8.8 (`N=32`, onda compuesta) | **MSE `0.000001`** vs Q8.8 `0.000014` (**14× mejor**) | **1,236 B** |
+| U-D RLS C99 (5,000 pasos + deriva en $t=2500$) | Q8.8 post-deriva `0.000018` / float32 `0.000000`, **SPD intacto** | Estática (cero `malloc`) |
+| Neuromorphic Event Gate C99 (`aeon_event_gate_t`) | Duty `7.8%` → **92.1% ahorro energético** | Estática |
+
+### 8.2 Compilador AOT `eon2c`, Co-Simulación Bit-Exacta y Edge Mesh (Python ↔ C99)
+
+| Componente | Resultado Medido (v2.6.0) |
+|------------|---------------------------|
+| **`eon2c` Q1.14 (`N=32`, Mackey-Glass)** | MSE vs float64 = **`2.20e-8`** (2,370× mejor que Q8.8 `5.21e-5`), Flash **`3.18 KB`**, SRAM persistente **`64 B`**, **0 LSB** vs C99 (`-Wall -Wextra -Werror -pedantic -std=c99`) |
+| **Plasticidad Pre-Adaptación (Mackey-Glass)** | Oja MSE `0.003277` (23× menor que estático `0.076116`), Intrinsic `0.066249`, U-D RLS online (`N=40`) `0.000208` |
+| **Neuromorphic Event Gate (Python)** | Duty `7.10%`, **92.90% ahorro de MACs**, `1.625 μJ/inf` (`50 mW × 32.5 μs`), CR2032 `129.5 d → 447.0 d` |
+| **Delta-RLE 1-Bit (Python ↔ C bit-exacto)** | `6 B` payload (`20 B` total vs `30 B` full 1-bit para 128 pesos @ 3% deriva; `2 B` payload para 0 flips) |
+| **Ed25519 Autenticación (`crypto_auth.py`)** | Firma `97.0 μs` / Verificación `256.6 μs`, 100% rechazo de paquetes forjados y binarios OTA corruptos |
+| **Decentralized FedAvg P2P (`mesh_consensus.py`)** | 8 nodos en topología *small-world*: **100% reducción de desacuerdo** en 25 rondas sin servidor central |
+| **LoRa ADR (`lora_adr.py`, Semtech AN1200.22)** | SF11 full 1-bit `164.30 mJ` → SF7 Delta-RLE **`4.11 mJ`** (**40.0× menos energía TX**) |
+
+## 9. Tests de Regresión
+
+| Suite | Tests | Estado | Cobertura |
+|-------|-------|--------|-----------|
+| `phase1-foundations/python/tests` | 558 | ✅ | Core ESN, Arnoldi/GCV/Lyapunov, U-D RLS, Plasticidad, Cuantización, `eon2c` 0-LSB, Event Gate |
+| `phase6-collective/tests` | 77 | ✅ | Watermark, Quantum Sync, WS Bridge, Delta-RLE C-interop, FedAvg P2P, Ed25519, LoRa ADR |
+| `phase7-language/tests` | 54 | ✅ | TinyAttention, TinyLMv2 |
+| `web/tests` | 72 | ✅ | EgregorArtist, OnlineLearner (Cholesky/NLMS), Server API |
+| **Núcleo C99 + CMake/CTest + Node.js** | **20+** | ✅ | `test_core` (7), `test_aeon` Q8.8/f32 (14), `test_roadmap_c` (4), CMake/CTest (2), `npm test` |
+| **Total Ecosistema Python (v2.6.0)** | **761** | ✅ | **Suites verificadas end-to-end** |
 
 ## Metodología
 
-- **Plataforma**: Python 3.13 + NumPy (default_rng)
-- **Tarea**: Predicción Mackey-Glass (τ=17)
-- **Series de datos**: 3000 puntos (70% train, 30% test)
-- **Hardware simulado**: ARM Cortex-M4F equivalente
-- **Motor ESN**: v1.9.2 con leaky integration y ridge optimizado
+- **Plataforma**: Python 3.13 + NumPy (`default_rng`) + GCC 15.2 (`-Wall -Wextra -O2 -std=c99`)
+- **Benchmark integral**: `python3 benchmark_full.py` (reemplaza al script legacy de fase 1)
+- **Tarea**: Predicción Mackey-Glass ($\tau=17$) + pruebas de deriva de concepto
+- **Hardware de referencia energética**: ARM Cortex-M4F @ 80 MHz ($P_{\text{cpu}} = 50\text{ mW}$) y transceptor LoRa SX1262 @ 3.3 V
 
 ## Fórmulas Clave
 
@@ -204,6 +229,7 @@ Para la formalización matemática completa, consultar [MATHEMATICS.md](MATHEMAT
 ### Energía por inferencia:
 ```
 E_inference = P_cpu × (N_MACs / f_clock)
+50 mW × 32.5 μs = 1.625 μJ (= 0.001625 mJ)
 ```
 
 ### Energía por transmisión LoRa:
@@ -211,24 +237,23 @@ E_inference = P_cpu × (N_MACs / f_clock)
 E_tx = P_tx × T_air(payload_bytes, SF, BW, CR)
 ```
 
-### Compresión del protocolo 1-Bit:
+### Compresión del protocolo 1-Bit y Delta-RLE:
 ```
-Ratio = payload_JSON / (header + ⌈N/8⌉)
-     = 175 / (14 + 7) = 8.3×
+1-Bit full (N=50): 14 + ⌈50/8⌉ = 21 bytes (8.3× vs JSON)
+Delta-RLE (N=128, 3% deriva): 14 + 6 = 20 bytes (payload 6 B vs 16 B full 1-bit)
 ```
 
 ## Conclusión
 
 Eón es la solución óptima cuando se requiere:
 
-1.  **Eficiencia Extrema** — 50 neuronas logran MSE 0.000317 con 20.70 KB
-2.  **Aprendizaje Continuo** — Anti-Hebbian logra 6x mejor MSE sin reentrenamiento
-3.  **Cuantización Efectiva** — 8-bit reduce 8x memoria manteniendo utilidad
-4.  **Motor Optimizado** (v1.9.2) — Ridge 3x más rápido, validación robusta
-5.  **Ciclo completo eficiente** — Update + Predict + Learn en 64.4 μs y 0.0032 μJ
-6.  **Vida de batería prolongada** — Meses con CR2032, años con baterías AA
-7.  **720 tests automatizados** garantizando calidad y estabilidad global
+1. **Eficiencia Extrema** — 50 neuronas logran MSE `0.000317` en `20.70 KB`; compilado con `eon2c` en Q1.14 (`N=32`) consume **`3.18 KB` Flash y `64 B` SRAM** con MSE `2.20e-8` vs float64.
+2. **Aprendizaje Continuo Estable** — U-D Factorized RLS con olvido direccional (Python y C99) mantiene $P \succ 0$ indefinidamente ante deriva de sensores, y pre-adaptación Oja reduce el MSE 23×.
+3. **Cuantización y BFP Q1.14** — BFP Q1.14 logra 14× menor MSE que Q8.8 en C (`1,236 B` RAM) y cuantización simétrica 8-bit ACIQ retiene 96.1% de precisión.
+4. **Ciclo Completo Eficiente (Unidades Verificadas)** — Update + Predict + Learn en `33.8 μs` / **`1.69 μJ`** (NLMS) o `63.8 μs` / **`3.19 μJ`** (RLS), con Event Gating ahorrando **>92% de cómputo**.
+5. **Enjambre Resiliente y Seguro** — Delta-RLE + FedAvg P2P + Ed25519 + LoRa ADR reducen el consumo radio hasta **40×** sin servidor central.
+6. **761 tests Python + suites C99, CMake/CTest y Node.js** garantizando calidad, paridad bit-exacta de 0 LSB y estabilidad global.
 
 ---
 
-*Última actualización: 2026-12-27 (v2.5.0)*
+*Última actualización: 2026-12-28 (v2.6.0)*

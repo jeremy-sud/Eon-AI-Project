@@ -2,6 +2,35 @@
 
 Todos los cambios notables del Proyecto Eón.
 
+## [2.6.0] - 2026-12-28
+
+### 🚀 Implementación del Roadmap (Fases 13.3 C99, 14, 15 y 16) y Cierre de Deuda Técnica
+
+#### Núcleo C99 Embebido (`phase2-core/libAeon`)
+- **Puerto C99 de U-D Factorized RLS con Olvido Direccional (`libAeon_rls_ud.{h,c}`, Roadmap 13.3)**: Implementación estática (cero `malloc`) del algoritmo de Bierman-Thornton con olvido direccional (Cao & Schwartz) $\beta_{\text{eff}, j} = 1 - (1-\beta)\frac{f_j v_j}{f_j v_j + \varepsilon}$, eliminando *covariance windup* en señales de bajo rango. Verificado sobre 5,000 pasos con deriva de concepto en Q8.8 (`MSE 0.000018`) y float32 (`MSE 0.000000`) preservando $P \succ 0$ estrictamente.
+- **Motor Block Floating Point Q1.14 + Hook CMSIS-DSP + Event Gate (`libAeon_bfp.{h,c}`, Roadmap 14.1, 14.3, 14.4)**:
+  - Activación `aeon_bfp_tanh_q14` con Padé [5/4] + reducción exacta de rango $\tanh(2z)=\frac{2t}{1+t^2}$ (error máx. `0.000043`, $<0.71\text{ LSB}$ en todo $\mathbb{R}$, cero overflow `int64_t`).
+  - Entrenamiento Cholesky *in-place* con exponente de bloque compartido óptimo: **MSE `0.000001` vs Q8.8 `0.000014` (14× mejora)** en `1,236 B` RAM.
+  - Hook `#ifdef AEON_USE_CMSIS_DSP` (`arm_dot_prod_q15` / SIMD `__SMLAD`) con fallback escalar C99.
+  - Compuerta neuromórfica `aeon_event_gate_t` (y contraparte Python `phase1-foundations/python/esn/event_gate.py`): **92.1%–92.9% ahorro de cómputo**.
+- **Suite C99 & CMake/CTest**: Añadido `phase2-core/tests/test_roadmap_c.c` integrado en `Makefile` y `CMakeLists.txt` (`2/2` tests CTest pasando + verificación SHA-256 de `GENESIS.json`).
+
+#### Edge Mesh Distribuido y Seguro (`phase6-collective`)
+- **Compresión Delta-RLE 1-Bit bit-exacta Python ↔ C (`protocol_1bit.py`, `src/quantization.{h,c}`, Roadmap 15.1)**: Máscara XOR + varint LEB128 (`DELTA_SYNC = 6`, modo `0x01` RLE con fallback `0x00` RAW). Reduce el payload de `16 B` a **`6 B`** con 3% de deriva (y `2 B` con 0 flips), con interoperabilidad verificada bit a bit contra C99.
+- **Federated Averaging Descentralizado P2P (`mesh_consensus.py`, Roadmap 15.2)**: Consenso sin broker central usando pesos doblemente estocásticos de Metropolis-Hastings, cuantización 1-bit óptima $L_1$, Error-Feedback (EF21) y dominancia estricta Delta-RLE sobre topologías `ring`, `complete`, `small_world` y `random_geometric`.
+- **Autenticación Ed25519 y OTA Blindado (`crypto_auth.py`, Roadmap 15.3)**: Firma/verificación Ed25519 (`97 µs` / `257 µs`), almacén de pares `PeerTrustStore` con sobres `b"ES1"` y verificación de manifiestos OTA (`OTAFirmwareSigner`, SHA-256 + Ed25519) con 100% rechazo de paquetes forjados o corruptos.
+- **LoRa Adaptive Data Rate (`lora_adr.py`, Roadmap 15.4)**: Fórmula exacta de Time-on-Air Semtech AN1200.22, validación de duty cycle EU868 (1%) y controlador ADR dinámico que reduce el consumo TX **40×** (`164.30 mJ → 4.11 mJ` de SF11 full a SF7 Delta-RLE).
+
+#### Compilador AOT `eon2c` y Co-Simulación Bit-Exacta (`phase1-foundations/python`)
+- **Compilador `eon2c` (`compiler/eon2c.py`, Roadmap 16.1)**: Exporta cualquier `EchoStateNetwork` a código C99 bare-metal autónomo (cero `malloc`, cero `<math.h>`, matrices CSR `static const int16_t` en Flash ROM). Para $N=32$ en Q1.14 ocupa **`3.18 KB` Flash y `64 B` SRAM persistente**, compilando limpio con `-Wall -Wextra -Werror -pedantic -std=c99`.
+- **Simulador Bit-Exacto (`esn/bit_exact_simulator.py`, Roadmap 16.2)**: Verificación automatizada Python ↔ GCC C99 con discrepancia estricta de **0 LSB** en Q8.8 y Q1.14 (`MSE vs float64 = 2.20e-8`).
+
+#### Deuda Técnica, Benchmarks y Documentación
+- **Zero Placeholders & RNG Moderno**: Reemplazado el placeholder `return 0.0` en `web/learning.py` por cálculo real de MSE a priori + Cholesky SPD; migrado 100% del código de producción a `np.random.default_rng` (`genetic_miner.py`, `seed_archaeologist.py`, `tiny_attention.py`, `tzimtzum.py`, `hebbian_tzimtzum.py`, `temperature_predictor.py`); acotadas excepciones específicas en producción.
+- **Benchmark Integral v2.6 (`benchmark_full.py`)**: Eliminado el benchmark placeholder de ruido aleatorio (sustituido por `EgregorArtist`) y añadidos benchmarks para Orthogonal Cayley, U-D RLS, `eon2c` Q1.14, Event Gate y Edge Mesh.
+- **Sincronización Documental**: Corregidas las discrepancias restantes de licencia (`MIT → Dual AGPLv3/Comercial`) y unidades energéticas ($1000\times$) en `docs/COMPARISON_TINYML.md`, `docs/benchmarks.md`, `README.md`, `docs/MATHEMATICS.md`, `docs/ROADMAP.md`, `docs/IMPROVEMENT_AREAS.md` y `docs/ROADMAP_IDEAS.md`.
+- **Tests**: Añadidos 21 nuevos tests Python (`test_eon2c_and_bit_exact.py`, `test_edge_mesh_roadmap.py`) y 4 tests C99 (`test_roadmap_c.c`) — **761 tests Python pasando** + suites C99, CMake/CTest y Node.js.
+
 ## [2.5.0] - 2026-12-27
 
 ### 🧮 Mejoras Matemáticas Profundas en el Núcleo (Python, C, JS y Arduino/ESP32)

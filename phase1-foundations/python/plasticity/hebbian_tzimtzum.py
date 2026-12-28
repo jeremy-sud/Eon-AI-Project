@@ -426,7 +426,7 @@ def demonstrate_hebbian_tzimtzum():
     print("=" * 60)
     
     # Datos de prueba
-    np.random.seed(42)
+    rng = np.random.default_rng(42)
     T = 3000
     t = np.linspace(0, 30 * np.pi, T)
     
@@ -436,7 +436,7 @@ def demonstrate_hebbian_tzimtzum():
     signal[1000:2000] = np.sin(3 * t[1000:2000]) + 0.5 * np.cos(7 * t[1000:2000])
     signal[2000:] = np.sin(5 * t[2000:]) * np.exp(-0.001 * (t[2000:] - t[2000]))
     
-    signal += 0.1 * np.random.randn(T)
+    signal += 0.1 * rng.standard_normal(T)
     
     X = signal[:-1].reshape(-1, 1)
     y = signal[1:].reshape(-1, 1)

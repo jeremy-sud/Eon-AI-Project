@@ -287,7 +287,7 @@ class CircadianClock:
         for cb in self._callbacks:
             try:
                 cb(s)
-            except Exception as e:
+            except (TypeError, ValueError, RuntimeError, KeyError, AttributeError) as e:
                 logger.warning(f"CircadianClock: callback error: {e}")
 
         return s

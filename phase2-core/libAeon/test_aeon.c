@@ -117,6 +117,43 @@ int main(void) {
   }
   test_passed("Online LMS Adaptation");
 
+  // TEST 6: Padé [5/4] tanh accuracy & monotonicity
+  float max_tanh_err = 0.0f;
+  for (int i = -350; i <= 350; i += 10) {
+    float xf = (float)i / 100.0f;
+#if AEON_USE_FIXED_POINT
+    aeon_state_t xs = (aeon_state_t)roundf(xf * AEON_SCALE);
+    float yf = (float)aeon_tanh_approx(xs) / (float)AEON_SCALE;
+#else
+    float yf = aeon_tanh_approx(xf);
+#endif
+    float err = fabsf(yf - tanhf(xf));
+    if (err > max_tanh_err)
+      max_tanh_err = err;
+    if (yf < -1.001f || yf > 1.001f) {
+      test_failed("Padé tanh", "Output exceeded [-1, 1]");
+    }
+  }
+  if (max_tanh_err > 0.008f) {
+    char msg[64];
+    sprintf(msg, "Max tanh error too high: %f", max_tanh_err);
+    test_failed("Padé tanh", msg);
+  }
+  printf("Padé [5/4] max |tanh_approx - tanhf|: %.6f\n", max_tanh_err);
+  test_passed("Padé [5/4] tanh Accuracy");
+
+  // TEST 7: Spectral Radius Calibration (ESP) & Leaky Update
+  float rho = aeon_spectral_radius(&core);
+  printf("Reservoir Spectral Radius: %.4f\n", rho);
+  if (isnan(rho) || rho <= 0.1f || rho > 1.15f) {
+    test_failed("Spectral Radius ESP", "Spectral radius out of stable range");
+  }
+  aeon_update_leaky(&core, &online_input, 0.3f);
+  if (!aeon_check_stability(&core, 90)) {
+    test_failed("Stability Guard", "Unexpected saturation after leaky update");
+  }
+  test_passed("Spectral Radius ESP & Leaky Integration");
+
   printf("\nAll tests passed successfully.\n");
   return 0;
 }

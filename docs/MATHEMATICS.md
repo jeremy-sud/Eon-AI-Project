@@ -1,7 +1,7 @@
 # Eón: Fundamentos Matemáticos
 
-**Versión:** 1.0.0  
-**Fecha:** 2026-10-04  
+**Versión:** 2.5.0  
+**Fecha:** 2026-12-27  
 **Autor:** Proyecto Eón — SenseLab
 
 ---
@@ -102,28 +102,21 @@ W ← (ρ_target / ρ(W)) · W
 
 Donde ρ_target ∈ (0, 1) es el radio espectral objetivo (típico: 0.9).
 
-### 2.3 Cálculo Eficiente del Radio Espectral — Power Iteration
+### 2.3 Cálculo Eficiente del Radio Espectral — Iteración de Arnoldi, Cota de Gershgorin y ESP Leaky
 
-En lugar de calcular todos los eigenvalores (O(N³)), Eón usa **power iteration** (O(N²)):
+Para matrices reales **no simétricas** (como el reservorio $W$ de una ESN), los eigenvalores dominantes forman frecuentemente un par complejo conjugado $\lambda_{1,2} = r e^{\pm i\theta}$. En ese caso, el método clásico de *Power Iteration* real oscila indefinidamente sin converger a $r$.
 
-```
-Algoritmo: Power Iteration
-─────────────────────────
-Entrada: W ∈ ℝ^{N×N}, max_iter, tol
-Salida:  ρ(W) ≈ eigenvalor dominante
+Eón reemplaza Power Iteration simple por una estrategia espectral rigurosa en tres niveles (`utils/matrix_init.py`):
 
-1. v ← vector aleatorio unitario ∈ ℝ^N
-2. Para i = 1, ..., max_iter:
-   a. w ← W · v
-   b. λ ← ||w||₂
-   c. Si |λ − λ_prev| < tol: BREAK
-   d. v ← w / λ
-3. Retornar λ
-```
-
-**Complejidad:**
-- Eigenvalores completos: O(N³)
-- Power iteration: O(N² · k), donde k ≪ N
+1. **Cota superior garantizada $O(N^2)$ (Gershgorin / Schur):**
+   $$\rho(W) \le \min\!\left(\|W\|_1,\; \|W\|_\infty,\; \|W\|_F\right)$$
+   Permite certificar o descartar candidatos en tiempo cuadrático sin iteraciones.
+2. **Proyección de Arnoldi en Subespacio de Krylov $O(m \cdot N^2)$:**
+   Construye una base ortonormal $Q_m$ con doble ortogonalización Gram-Schmidt modificada (DGKS) y proyecta a una matriz de Hessenberg superior $H_m \in \mathbb{R}^{m \times m}$ ($m \ll N$). Los valores de Ritz $\max|\operatorname{eig}(H_m)|$ capturan con precisión espectral pares complejos conjugados y matrices fuertemente no normales. Para $N < 100$ se emplea LAPACK exacto; en C y JavaScript embebidos se usa el estimador geométrico de Gelfand $\exp\!\left(\frac{1}{K}\sum_{k=1}^K \ln\|W v_k\|_2\right)$.
+3. **Radio Espectral Efectivo para Leaky-Integrator ESN (Jaeger et al., 2007):**
+   Cuando $\alpha \in (0, 1)$, la matriz linealizada efectiva alrededor del origen es:
+   $$\widetilde{W} = (1 - \alpha) I + \alpha W \implies \text{ESP requiere } \rho(\widetilde{W}) < 1$$
+   Evaluado analíticamente vía `compute_effective_spectral_radius(W, leak_rate)`.
 
 ### 2.4 Dispersión (Sparsity) del Reservoir
 
@@ -179,9 +172,9 @@ El sistema lineal $A \cdot W_{out}^T = Z \cdot Y^T$ se resuelve en dos pasos tri
 | Factorización LU ($PA = LU$) | $\frac{2}{3} M^3$ | Moderada | Requerido |
 | **Factorización de Cholesky ($LL^T$)** | $\mathbf{\frac{1}{3} M^3}$ | **Incondicionalmente Estable** | **No requerido** |
 
-*Implementación:* En C embebido (`libAeon.c`), la descomposición de Cholesky reduce el tiempo de entrenamiento en un 60% y previene desbordamientos en punto fijo Q8.8. En Python (`utils.matrix_init.ridge_regression`), se invoca el solver LAPACK `DPOSV` (`scipy.linalg.solve(..., assume_a='pos')`).
+*Implementación:* En C embebido (`libAeon.c`), JavaScript (`aeon.js`) y Arduino (`Aeon.cpp`), la descomposición de Cholesky **in-place** sobrescribe el triángulo inferior de $A = S^T S + \lambda I$ con $L$, reduciendo a la mitad la memoria de pila SRAM y el tiempo de entrenamiento en ~60%. En Python (`utils.matrix_init.ridge_regression`), se invoca LAPACK `DPOSV` (`scipy.linalg.solve(..., assume_a='pos')`) con respaldo Cholesky adaptativo y fallback SVD mínimo-norma.
 
-### 3.3 Regularización Ridge (λ)
+### 3.3 Regularización Ridge ($\lambda$) y Selección Automática GCV-SVD
 
 La regularización evita overfitting y garantiza el condicionamiento estricto de la matriz:
 
@@ -189,9 +182,12 @@ La regularización evita overfitting y garantiza el condicionamiento estricto de
 MSE(λ) = ||Y − W_out · Z||² + λ · ||W_out||²
 ```
 
-- λ = 0: Sin regularización → riesgo de matriz mal condicionada o singular
-- λ → ∞: Regularización excesiva (W_out → 0)
-- λ = 1e-6: Balance óptimo en Eón (número de condición $\kappa(A) \le 1 + \sigma_{max}^2 / \lambda$)
+- $\lambda = 0$: Sin regularización $\implies$ riesgo de matriz mal condicionada o singular
+- $\lambda \to \infty$: Regularización excesiva ($W_{out} \to 0$)
+- $\lambda = 10^{-6}$: Valor por defecto en Eón (número de condición $\kappa(A) \le 1 + \sigma_{\max}^2 / \lambda$)
+- **Selección automática (`regularization=None`):** Mediante **Generalized Cross-Validation (Golub, Heath & Wahba, 1979)** sobre una única SVD delgada $S = U \Sigma V^T$ (`select_optimal_ridge_lambda`):
+  $$\operatorname{GCV}(\lambda) = \frac{\frac{1}{T}\|(I - H_\lambda) Y\|_F^2}{\left(1 - \frac{1}{T}\operatorname{tr}(H_\lambda)\right)^2}, \qquad \operatorname{tr}(H_\lambda) = \sum_{i=1}^M \frac{\sigma_i^2}{\sigma_i^2 + \lambda}$$
+  Evalúa una malla logarítmica completa de candidatos $\lambda$ en $O(K M)$ sin re-entrenar el sistema.
 
 ---
 
@@ -214,13 +210,23 @@ Donde:
 - **Complejidad:** $2N$ operaciones MAC por paso ($O(N)$ vs $O(N^2)$ de RLS).
 - **Invarianza de escala:** La normalización por $\|x(t)\|^2$ garantiza estabilidad ante picos de señal o ráfagas sensoriales.
 
-### 4.2 Recursive Least Squares con Factorización U-D (Bierman-Thornton)
+### 4.2 Recursive Least Squares con Factorización U-D (Bierman-Thornton) y Anti-Windup
 
-Para nodos Edge con mayor capacidad donde se requiere la tasa óptima de convergencia de RLS, Eón utiliza la **Factorización U-D**:
+Para nodos Edge con mayor capacidad donde se requiere la tasa óptima de convergencia de RLS, Eón utiliza la **Factorización U-D** (`UDFactorizedRLS`, integrada por defecto en `StreamingESN`):
 $$P(t) = U(t) \cdot D(t) \cdot U(t)^T$$
-donde $U$ es triangular superior unitaria ($U_{ii} = 1$) y $D$ es diagonal con elementos estrictamente positivos ($D_i > 0$).
-- **Garantía:** $P(t)$ se mantiene matemáticamente definida positiva de por vida ($P > 0$), eliminando la divergencia por acumulación de errores de redondeo en punto fijo o simple precisión.
+donde $U$ es triangular superior unitaria ($U_{ii} = 1$) y $D$ es diagonal con elementos estrictamente acotados $D_j \in [d_{\min}, d_{\max}]$ ($d_{\min} > 0$).
+- **Garantía SPD:** $P(t)$ se mantiene matemáticamente definida positiva de por vida ($P \succ 0$), eliminando la divergencia por acumulación de errores de redondeo.
+- **Protección Anti-Windup:** El techo $d_{\max}$ evita la explosión exponencial $D_j \propto \beta^{-t}$ durante períodos prolongados de baja excitación en sensores inactivos.
 - Factor de olvido exponencial $\beta \in (0, 1]$ para seguimiento de sensores con deriva térmica.
+
+### 4.5 Exponente Máximo y Espectro de Lyapunov (Benettin QR en Espacio Tangente)
+
+Para monitorear la transición al caos en tiempo real (`esn/stability_guard.py`), Eón propaga una base tangente ortonormal $Q(t) \in \mathbb{R}^{N \times k}$ por el **Jacobiano exacto** de la Leaky-ESN:
+$$J(t) = (1 - \alpha) I + \alpha \cdot \operatorname{diag}\!\left(1 - \tanh^2(a(t))\right) W$$
+$$Q(t) R(t) = \operatorname{QR}\!\left(J(t) Q(t-1)\right), \qquad \lambda_i = \lim_{T\to\infty}\frac{1}{T}\sum_{t=1}^T \ln |R_{ii}(t)|$$
+- $\lambda_{\max} < 0$: régimen subcrítico estable (ESP verificada).
+- $\lambda_{\max} \approx 0$: borde del caos (máxima capacidad computacional).
+- $\lambda_{\max} > 0$: régimen caótico inestable (pérdida de ESP).
 
 ### 4.3 Filtro de Resonancia Crítica en Dos Etapas (Power Iteration Filter)
 
@@ -268,104 +274,65 @@ Valor real v ↔ Entero q = round(v × 2⁸)
 int16_t sum = a + b;  // Overflow check requerido
 ```
 
-**Multiplicación:**
+**Multiplicación y Acumulación MAC sin Sesgo (Q16.16 → Q8.8):**
+Para evitar el sesgo sistemático de $-0.5\text{ ULP}$ por MAC y la acumulación $N$-veces de error de truncamiento al desplazar dentro del bucle interno, `libAeon.c` acumula todo el producto punto en `int64_t` (Q16.16) y realiza un **único redondeo simétrico al entero más cercano** al final:
 ```c
-int16_t mul_q88(int16_t a, int16_t b) {
-    int32_t result = (int32_t)a * (int32_t)b;
-    return (int16_t)(result >> 8);  // Descarte de 8 bits fraccionarios extra
+static inline aeon_state_t q88_round_shift(int64_t acc) {
+    if (acc >= 0) return (aeon_state_t)((acc + 128) >> 8);
+    return (aeon_state_t)(-(((-acc) + 128) >> 8));
 }
 ```
+- Reduce la varianza del error de cuantización de cada producto punto en un factor **$N$ ($32\times$)**.
+- Elimina por completo el sesgo DC y evita el desplazamiento a la derecha de enteros negativos (*implementation-defined* en C99).
 
-**Análisis de error:**
-- Error máximo por multiplicación: ε_mul = 1/2⁸ ≈ 0.0039
-- Error acumulado tras N multiplicaciones encadenadas: ε_total ≤ N · ε_mul
-- Para N = 50 neuronas (un paso de update): ε_total ≤ 50 × 0.0039 ≈ 0.195
+### 5.3 Activación $\tanh$ en Punto Fijo — Aproximante Racional Padé [5/4]
 
-### 5.3 Activación tanh en Punto Fijo
+Las series de Taylor truncadas de $\tanh(x)$ tienen radio de convergencia $\pi/2 \approx 1.57$ y pierden monotonía o exceden $1.0$ fuera de ese intervalo. Eón emplea el **aproximante racional Padé [5/4]** (fracción continua de Lambert) en `libAeon.c`, `aeon.js` y `Aeon.cpp`:
+$$\tanh(x) \approx R_{5,4}(x) = x \cdot \frac{945 + 105 x^2 + x^4}{945 + 420 x^2 + 15 x^4}, \qquad |x| < 3.5$$
+con saturación suave $\pm 1$ para $|x| \ge 3.5$.
 
-Implementación por tabla de búsqueda (LUT) o aproximación polinómica:
+**Propiedades demostradas:**
+- Coincide con la serie de Maclaurin hasta $O(x^{11})$.
+- Estrictamente monótona, impar y acotada en $[-1, 1]$ en todo $\mathbb{R}$ sin discontinuidades de salto.
+- En Q8.8 con intermedios `int64_t` libres de overflow: error máximo verificado $\max|\hat{\tanh}(x) - \tanh(x)| = \mathbf{0.002225}$ ($\mathbf{0.57\text{ ULP}}$).
 
-```
-tanh(x) ≈ x − x³/3     para |x| < 1.0
-tanh(x) ≈ sign(x)       para |x| ≥ 2.0
-```
+### 5.4 Error de Cuantización Q8.8 vs Float32 (`libAeon`, $N=32$)
 
-En Q8.8 con LUT de 256 entradas: precisión ≈ 0.5%.
-
-### 5.4 Error de Cuantización Q8.8 vs Float64
-
-| Métrica | Float64 | Q8.8 | Degradación |
-|---------|---------|------|-------------|
-| MSE (Mackey-Glass) | 0.0004 | 0.009 | 22.5× |
-| Rango dinámico | 10³⁰⁸ | 128 | Reducido |
-| Memoria por peso | 8 bytes | 2 bytes | 4× ahorro |
-| Operaciones/seg (MCU) | ~10K (FPU) | ~500K (ALU) | 50× más rápido |
+| Métrica | Float32 (`libAeon`) | Q8.8 (v2.5 Padé + Q16.16) | Mejora vs Q8.8 legacy |
+|---------|---------------------|---------------------------|-----------------------|
+| MSE (predicción senoidal, seed 3) | 0.003804 | **0.003529** | **3.38× menor MSE** (antes 0.011926) |
+| Error máx. $\tanh$ | 0.001822 | **0.002225** | **140× más preciso** (antes salto 0.31) |
+| Memoria por peso | 4 bytes | **2 bytes** | 2× ahorro (4× vs float64) |
+| Huella total `aeon_core_t` | ~1.4 KB | **1,328 bytes (1.30 KB)** | Constante |
 
 ---
 
 ## 6. Cuantización de Pesos
 
-### 6.1 Cuantización Uniforme (k-bit)
+### 6.1 Cuantización Simétrica con Preservación Exacta del Cero y Recorte ACIQ
 
-Para k bits de cuantización:
+La cuantización asimétrica desplaza el cero ($0 \mapsto \pm\Delta/2$), convirtiendo matrices de reservorio 90% dispersas en densas ruidosas y destruyendo el radio espectral. Eón implementa **cuantización simétrica con cero exacto** (`quantization/quantizer.py`):
+$$q_k(w) = \operatorname{clip}\!\left(\operatorname{round}\!\left(\frac{w}{\Delta^*}\right),\; -q_{\max},\; q_{\max}\right), \qquad q_{\max} = 2^{k-1} - 1, \qquad q_k(0) = 0$$
+donde, para $k \le 4$ bits, el paso $\Delta^* = c^* / q_{\max}$ selecciona el umbral de recorte óptimo en sentido MSE (**ACIQ**, Banner et al. 2019) para impedir que outliers en $W_{out}$ aplasten los demás pesos a cero. Tras cuantizar $W_{\text{reservoir}}$, la escala se recalibra para conservar $\rho(\hat{W}) = \rho(W)$.
 
-```
-q(w) = round((w − w_min) / Δ) · Δ + w_min
-```
+En cuantización adaptativa (`quantization/adaptive_quantizer.py`), cada nivel de bits $b \in \{8, 4, 2, 1\}$ comparte **una única escala simétrica por grupo** (16 bytes de metadatos por matriz en lugar de escalas por peso).
 
-Donde el paso de cuantización es:
+### 6.2 Cuantización 1-Bit con Escala Óptima $L_1$ (Protocolo de Sincronización)
 
-```
-Δ = (w_max − w_min) / (2^k − 1)
-```
+La escala óptima en sentido de mínimo error cuadrático $\|w - \alpha \operatorname{sign}(w)\|_2^2$ sobre pesos no nulos $S = \{i : w_i \ne 0\}$ es cerrada (XNOR-Net / TWN):
+$$\alpha^* = \arg\min_\alpha \|w - \alpha \operatorname{sign}(w)\|_2^2 = \frac{1}{|S|}\sum_{i \in S} |w_i|$$
+Implementada tanto en Python (`quantizer.py`) como en C (`compute_optimal_1bit_scale` en `phase6-collective/src/quantization.c`) con empaquetamiento **MSB-first** alineado bit a bit con `protocol_1bit.py`.
 
-| Bits | Niveles | Δ (rango [-1,1]) | Error máx |
-|------|---------|-------------------|-----------|
-| 8 | 256 | 0.0078 | 0.0039 |
-| 4 | 16 | 0.133 | 0.067 |
-| 1 | 2 | 2.0 | 1.0 |
+### 6.3 Retención de Precisión por Nivel (Mackey-Glass, $N=100$, v2.5)
 
-### 6.2 Cuantización 1-Bit (Protocolo de Sincronización)
-
-Para el protocolo de comunicación entre nodos:
-
-```
-q₁(w) = { +1  si w ≥ 0
-         { −1  si w < 0
-```
-
-**Pérdida de información:**
-
-La cuantización 1-bit preserva solo el signo del peso. Para W_out con distribución aproximadamente gaussiana N(0, σ²):
-
-```
-E[|w − q₁(w)|²] = E[w²] − (2/π) · E[|w|]²
-                 ≈ σ² · (1 − 2/π)
-                 ≈ 0.363 · σ²
-```
-
-**Compresión:**
-
-Para N pesos de 64 bits:
-```
-Ratio = (N × 64) / (N × 1) = 64×
-```
-
-Para N pesos de 16 bits (Q8.8):
-```
-Ratio = (N × 16) / (N × 1) = 16×
-```
-
-### 6.3 Retención de Precisión por Nivel
-
-| Bits | MSE (Mackey-Glass) | Retención vs float64 |
-|------|--------------------|----------------------|
-| 64 | 0.000369 | 100% (baseline) |
-| 8 | 0.000543 | 52.9% |
-| 4 | 0.691686 | ~0% |
-| 1 | 1.215819 | ~0% |
-
-> **Nota:** La retención depende fuertemente de la tarea. Para señales suaves (temperatura, presión), 8-bit es óptimo. Para señales caóticas de alta frecuencia, se requiere mayor precisión.
+| Esquema | MSE (v2.5) | MSE Legacy | Compresión | Mejora |
+|---------|------------|------------|------------|--------|
+| Float64 (base) | 0.000362 | 0.000369 | 1.00× | Inferencia determinista |
+| **8-bit simétrico** | **0.000376** | 0.000543 | **8.07×** | **96.1% retención** (antes 52.9%) |
+| **4-bit simétrico (ACIQ + ESP)** | **0.001687** | 0.691686 | **16.12×** | **410× menor MSE** |
+| **2-bit simétrico (ACIQ + ESP)** | **0.475786** | — | **32.16×** | Cero exacto preservado |
+| **1-bit ($L_1$ óptimo)** | **0.512459** | 1.215819 | **64.02×** | **2.37× menor MSE** |
+| **Adaptativa (escalas por tier)** | **0.276063** | — | **16.68×** | Overhead real incluido |
 
 ---
 
@@ -393,16 +360,17 @@ Decorrelación de activaciones (especialización):
 
 **Resultado en Eón:** Anti-Hebbian logra **6× mejor MSE** que ESN estándar en adaptación continua, porque decorrelaciona las neuronas del reservoir, mejorando la diversidad de representaciones.
 
-### 7.3 STDP (Spike-Timing-Dependent Plasticity)
+### 7.3 STDP con Trazas de Elegibilidad Exponenciales (Bi & Poo, 1998)
 
-Variante temporal:
+Para implementar el núcleo temporal de Bi & Poo en $O(N^2)$ sin buffer histórico, `HebbianESN` mantiene trazas exponenciales pre y post-sinápticas:
+$$e^+(t) = e^{-1/\tau_+} e^+(t-1) + s_{\text{pre}}(t), \qquad e^-(t) = e^{-1/\tau_-} e^-(t-1) + s_{\text{post}}(t)$$
+$$\Delta W = \eta \left( A_+ \, s_{\text{post}}(t)\, e^+(t)^T - A_- \, e^-(t)\, s_{\text{pre}}(t)^T \right)$$
 
-```
-ΔW_ij = { +A₊ · exp(−|Δt|/τ₊)   si Δt > 0  (pre antes que post)
-         { −A₋ · exp(−|Δt|/τ₋)   si Δt < 0  (post antes que pre)
-```
+### 7.3.1 Plasticidad Intrínseca (Intrinsic Plasticity — Schrauwen et al., 2008)
 
-Donde Δt = t_post − t_pre.
+Para maximizar la entropía informacional de cada neurona del reservorio sin alterar la matriz recurrente $W$ ni comprometer $\rho(W)$, `HebbianESN(..., plasticity_type='intrinsic')` adapta la ganancia $a_i$ y sesgo $b_i$ en $y_i = \tanh(a_i \cdot \text{pre}_i + b_i)$ minimizando la divergencia de Kullback-Leibler $D_{\text{KL}}(p(y_i) \,\|\, \mathcal{N}(\mu, \sigma^2))$:
+$$\Delta b_i = -\eta_{\text{IP}} \left( -\frac{\mu}{\sigma^2} + \frac{y_i}{\sigma^2}\left(2\sigma^2 + 1 - y_i^2 + \mu y_i\right) \right), \qquad \Delta a_i = \frac{\eta_{\text{IP}}}{a_i} + \Delta b_i \cdot \text{pre}_i$$
+En Mackey-Glass ($N=100$), Intrinsic Plasticity reduce el MSE de `0.000344` a **`0.000181`** (**1.9× mejora**).
 
 ### 7.4 Regla Normalizada de Oja (1982)
 
@@ -537,37 +505,31 @@ Con P_tx = 85 mW (LoRa @ 17dBm):
 
 ---
 
-## 10. Análisis Energético Teórico
+## 10. Análisis Energético Teórico (Unidades Físicas Verificadas)
 
-### 10.1 Energía por Inferencia (ARM Cortex-M4F @ 80MHz)
+### 10.1 Energía por Inferencia (ARM Cortex-M4F @ 80 MHz)
 
-Modelo: 1 MAC ≈ 1 ciclo ≈ 12.5 ns a 80MHz
-Potencia CPU activa: ~50 mW (@ 3.3V, ~15mA)
+Modelo: 1 MAC ≈ 1 ciclo (SIMD/DSP) a ~2 ciclos (escalar C) a $f_{\text{clock}} = 80\,\text{MHz}$ ($12.5\,\text{ns/ciclo}$).
+Potencia CPU activa: $P_{\text{cpu}} = 50\,\text{mW} = 50 \times 10^{-3}\,\text{W}$ (@ 3.3 V, ~15 mA).
 
-```
-E_inference = P_cpu × T_inference
-T_inference = (N_MACs / f_clock)
-```
+$$E_{\text{inference}} = P_{\text{cpu}} \times T_{\text{inference}}, \qquad T_{\text{inference}} = \frac{N_{\text{ciclos}}}{f_{\text{clock}}}$$
 
-Para ESN-50 (2,602 MACs):
-```
-T_inference = 2,602 / 80,000,000 = 32.5 μs
-E_inference = 50 mW × 32.5 μs = 1.625 μJ
-```
+- **ESN-50 denso** ($2{,}602\text{ MACs}$, 1 ciclo/MAC):
+  $$T_{\text{inference}} = \frac{2{,}602}{80 \times 10^6} = 32.5\,\mu\text{s} \implies E_{\text{inference}} = 50\,\text{mW} \times 32.5\,\mu\text{s} = \mathbf{1.625\,\mu\text{J}}\;(= 0.001625\,\text{mJ})$$
+- **`libAeon` Q8.8 disperso ($N=32$, $\text{nnz}=230$, medido en `benchmark_energy.c`):**
+  $294\text{ MACs} + \text{Padé [5/4]}\;(\approx 972\text{ ciclos escalares}) \implies T = \mathbf{12.15\,\mu\text{s}}, \; E = \mathbf{0.6075\,\mu\text{J}}$.
 
-Ajustado con overhead de memoria y pipeline:
-```
-E_inference ≈ 0.0045 μJ  (valor medido en benchmark)
-```
+### 10.2 Energía por Ciclo Completo (Update + Predict + Learn, $N=50$ @ 80 MHz, 50 mW)
 
-### 10.2 Energía por Ciclo Completo (Update + Predict + Learn)
-
-| Fase | MACs | Tiempo (μs) | Energía (μJ) |
-|------|------|-------------|---------------|
-| Update (x(t)) | 2,550 | 31.9 | 0.0016 |
-| Readout (y(t)) | 52 | 0.65 | 0.0000325 |
-| Online Learn | 2,500 | 31.3 | 0.0016 |
-| **Total** | **5,102** | **63.8** | **0.0032** |
+| Fase | MACs | Tiempo ($\mu$s) | Energía ($\mu$J) | Energía (mJ) |
+|------|------|-----------------|------------------|--------------|
+| Update ($x(t)$) | 2,550 | 31.9 | **1.595** | 0.00160 |
+| Readout ($y(t)$) | 52 | 0.65 | **0.0325** | 0.000033 |
+| Online NLMS ($O(N)$) | 100 | 1.25 | **0.0625** | 0.000063 |
+| Online RLS ($O(N^2)$) | 2,500 | 31.3 | **1.563** | 0.00156 |
+| **Total (solo inferencia)** | **2,602** | **32.5** | **1.628** | **0.00163** |
+| **Total (inferencia + NLMS)** | **2,702** | **33.8** | **1.690** | **0.00169** |
+| **Total (inferencia + RLS)** | **5,102** | **63.8** | **3.190** | **0.00319** |
 
 ### 10.3 Estimación de Vida de Batería
 
@@ -601,21 +563,21 @@ NMSE = MSE / Var(y)
 
 Permite comparar rendimiento entre señales de diferente escala.
 
-### 11.3 Capacidad de Memoria (Memory Capacity)
+### 11.3 Capacidad de Memoria (Memory Capacity Insesgada — Jaeger, 2002)
 
 Mide cuántos pasos temporales pasados puede recordar el reservoir:
 
-```
-MC = Σ_{k=1}^{∞} r²(y_k, u(t−k))
-```
+$$MC = \sum_{k=1}^{K} r^2\!\left(y_k^{\text{test}},\, u(t-k)\right) \le N$$
 
-Donde r² es el coeficiente de determinación entre la salida entrenada para recordar u(t−k) y la entrada retrasada real.
+En `esn/memory_tuner.py`, `compute_memory_capacity()` resuelve simultáneamente todos los retardos $k=1\dots K$ mediante **una única factorización Cholesky**, evalúa $r^2$ **fuera de muestra (train/test split)** para eliminar el sesgo positivo in-sample $(N+1)/T$ y aplica el piso de significancia estadística de Dambre et al. (2012) ($r^2 > 3 / T_{\text{eval}}$). La autocorrelación $R_{uu}(\tau)$ se calcula en $O(N \log N)$ vía teorema de Wiener-Khinchin (FFT con *zero-padding*) e interpolación sub-muestra del cruce $1/e$.
 
-**Límite teórico:** MC ≤ N (número de neuronas).
+### 11.5 Filtrado Kalman Joseph y Suavizador Retrospectivo RTS (`core/alchemy.py`)
 
-Para Eón con N = 50:
-- MC teórico máximo: 50 pasos
-- MC típico (α=0.3, ρ=0.9): ~35-40 pasos
+Para eliminar la pérdida de positividad de la covarianza y el retardo de fase en preprocesamiento de sensores:
+- **Actualización de Joseph:** $P_t = (1 - K_t)^2 P_{t|t-1} + K_t^2 R > 0$.
+- **Suavizador Rauch-Tung-Striebel (RTS, pase retrospectivo):**
+  $$C_t = \frac{P_{t|t}}{P_{t+1|t}}, \qquad \hat{x}_{t|T} = \hat{x}_{t|t} + C_t \left(\hat{x}_{t+1|T} - \hat{x}_{t|t}\right)$$
+  Proporciona la estimación MMSE de fase cero sobre bloques de sensor.
 
 ### 11.4 Kernel Quality (Separabilidad)
 

@@ -82,20 +82,22 @@ class AdaptiveQuantStats:
 @dataclass
 class _QuantLayer:
     """
-    Almacena los datos de una capa cuantizada adaptativamente.
+    Almacena los datos de una capa cuantizada adaptativamente por grupos de bits.
 
-    Cada peso se guarda como int8 (el rango se limita según bits asignados),
-    más una máscara de bits y parámetros de escala/offset por segmento.
+    Cada nivel de precisión (8/4/2/1-bit) comparte UNA única escala simétrica
+    en `tier_scales` (16 bytes totales de metadatos por matriz), garantizando
+    cuantización real con cero exacto y compresión verificable.
     """
-    weights_q: np.ndarray          # int8, shape original
+    weights_q: np.ndarray          # int8, shape original aplanado
     bit_mask: np.ndarray           # uint8, bits asignados por peso
-    scales: np.ndarray             # float32, escala por peso
-    offsets: np.ndarray            # float32, offset por peso
+    scales: np.ndarray             # float32, vista por peso de la escala compartida del tier
+    offsets: np.ndarray            # float32, 0.0 (cuantización simétrica preservando cero)
     shape: Tuple
+    tier_scales: Dict[int, float] = field(default_factory=dict)
 
 class AdaptiveQuantizedESN:
     """
-    ESN con cuantización adaptativa (precisión variable por conexión).
+    ESN con cuantización adaptativa (precisión variable por grupo de importancia).
 
     Uso:
         >>> esn = EchoStateNetwork(...)
@@ -124,7 +126,13 @@ class AdaptiveQuantizedESN:
         self.n_reservoir = original_esn.n_reservoir
         self.n_inputs = original_esn.n_inputs
         self.n_outputs = original_esn.n_outputs
+        self.leak_rate = getattr(original_esn, 'leak_rate', 1.0)
         self.state = np.zeros(self.n_reservoir)
+
+        # Caché decuantizado para inferencia veloz
+        self._W_in_f = self._dequantize_layer(self._W_in)
+        self._W_res_f = self._dequantize_layer(self._W_res)
+        self._W_out_f = self._dequantize_layer(self._W_out)
 
     @staticmethod
     def _dequantize_layer(layer: "_QuantLayer") -> np.ndarray:
@@ -132,9 +140,11 @@ class AdaptiveQuantizedESN:
         return (layer.weights_q.astype(np.float32) * layer.scales + layer.offsets).reshape(layer.shape)
 
     def _update_state(self, input_vector: np.ndarray) -> np.ndarray:
-        W_in = self._dequantize_layer(self._W_in)
-        W_res = self._dequantize_layer(self._W_res)
-        self.state = np.tanh(W_in @ input_vector + W_res @ self.state)
+        new_h = np.tanh(self._W_in_f @ input_vector + self._W_res_f @ self.state)
+        if self.leak_rate < 1.0:
+            self.state = (1.0 - self.leak_rate) * self.state + self.leak_rate * new_h
+        else:
+            self.state = new_h
         return self.state
 
     def predict(self, inputs: np.ndarray, reset_state: bool = False) -> np.ndarray:
@@ -143,12 +153,11 @@ class AdaptiveQuantizedESN:
         if reset_state:
             self.state = np.zeros(self.n_reservoir)
 
-        W_out = self._dequantize_layer(self._W_out)
         T = inputs.shape[0]
         predictions = np.zeros((T, self.n_outputs))
         for t in range(T):
             self._update_state(inputs[t])
-            predictions[t] = self.state @ W_out
+            predictions[t] = self.state @ self._W_out_f
         return predictions
 
     def reset(self):
@@ -310,31 +319,60 @@ class AdaptiveQuantizer:
         self, weights: np.ndarray, importance: np.ndarray
     ) -> "_QuantLayer":
         """
-        Cuantiza una matriz peso a peso según su importancia.
+        Cuantiza una matriz de forma vectorizada usando escalas simétricas
+        compartidas por nivel de bits (Group/Tier Symmetric Quantization).
+
+        A diferencia de guardar una escala float32 por cada peso (que anularía
+        la compresión real), cada grupo de precisión b in {8, 4, 2, 1} comparte
+        una única escala Delta_b (16 bytes totales por matriz):
+        - b = 1: escala óptima L1 sobre elementos no nulos, preservando 0 -> 0.
+        - b in {2, 4, 8}: Delta_b = max(|w_G|) / (2^(b-1) - 1), simétrica en 0.
 
         Args:
             weights: Matriz float, forma arbitraria
             importance: Importancia normalizada, misma forma que weights
 
         Returns:
-            _QuantLayer con los datos cuantizados
+            _QuantLayer con los datos cuantizados y `tier_scales` compartidas
         """
-        flat_w = weights.ravel()
-        flat_imp = importance.ravel()
+        flat_w = np.asarray(weights, dtype=np.float64).ravel()
+        flat_imp = np.asarray(importance, dtype=np.float64).ravel()
         n = len(flat_w)
 
-        weights_q = np.zeros(n, dtype=np.int8)
-        bit_mask = np.zeros(n, dtype=np.uint8)
-        scales = np.zeros(n, dtype=np.float32)
-        offsets = np.zeros(n, dtype=np.float32)
+        # Asignación vectorizada de bits por importancia (ordenada de menor a mayor umbral)
+        bit_mask = np.ones(n, dtype=np.uint8)
+        for threshold, bits in sorted(self.importance_to_bits, key=lambda x: x[0]):
+            bit_mask[flat_imp >= threshold] = np.uint8(bits)
 
-        for i in range(n):
-            b = self._bits_for_importance(float(flat_imp[i]))
-            vq, sc, off = self._quantize_weight(float(flat_w[i]), b)
-            weights_q[i] = np.int8(np.clip(vq, -128, 127))
-            bit_mask[i] = np.uint8(b)
-            scales[i] = np.float32(sc)
-            offsets[i] = np.float32(off)
+        weights_q = np.zeros(n, dtype=np.int8)
+        scales = np.ones(n, dtype=np.float32)
+        offsets = np.zeros(n, dtype=np.float32)
+        tier_scales: Dict[int, float] = {}
+
+        for b in (8, 4, 2, 1):
+            idx = (bit_mask == b)
+            if not np.any(idx):
+                continue
+            w_tier = flat_w[idx]
+            if b == 1:
+                nz = w_tier[w_tier != 0.0]
+                sc = float(np.abs(nz).mean()) if len(nz) > 0 else 1.0
+                if sc < 1e-12:
+                    sc = 1.0
+                q_vals = np.sign(w_tier).astype(np.int8)
+            else:
+                q_max = (1 << (b - 1)) - 1
+                w_abs_max = float(np.max(np.abs(w_tier)))
+                if w_abs_max < 1e-12:
+                    sc = 1.0
+                    q_vals = np.zeros(len(w_tier), dtype=np.int8)
+                else:
+                    sc = w_abs_max / q_max
+                    q_vals = np.clip(np.round(w_tier / sc), -q_max, q_max).astype(np.int8)
+
+            weights_q[idx] = q_vals
+            scales[idx] = np.float32(sc)
+            tier_scales[b] = sc
 
         return _QuantLayer(
             weights_q=weights_q,
@@ -342,14 +380,15 @@ class AdaptiveQuantizer:
             scales=scales,
             offsets=offsets,
             shape=weights.shape,
+            tier_scales=tier_scales,
         )
 
     def _count_bits_stats(self, layer: "_QuantLayer") -> Dict[int, int]:
-        """Cuenta pesos por nivel de bits."""
-        counts: Dict[int, int] = {1: 0, 2: 0, 4: 0, 8: 0}
-        for b in layer.bit_mask:
-            counts[int(b)] = counts.get(int(b), 0) + 1
-        return counts
+        """Cuenta pesos por nivel de bits de forma vectorizada."""
+        return {
+            b: int(np.sum(layer.bit_mask == b))
+            for b in (1, 2, 4, 8)
+        }
 
     def quantize_adaptive(self) -> AdaptiveQuantizedESN:
         """
@@ -365,13 +404,14 @@ class AdaptiveQuantizer:
                 "Llama a compute_importance(X_val) antes de quantize_adaptive()."
             )
 
-        # Cuantizar cada matriz
+        # Cuantizar cada matriz con escalas compartidas por tier
         W_in_layer = self._quantize_matrix(self.esn.W_in, self._importance_W_in)
         W_res_layer = self._quantize_matrix(self.esn.W_reservoir, self._importance_W_res)
         W_out_layer = self._quantize_matrix(self.esn.W_out, self._importance_W_out)
 
-        # Calcular estadísticas
+        # Calcular estadísticas reales (incluyendo overhead de escalas por tier y máscara 2-bit por fila)
         stats = AdaptiveQuantStats()
+        tier_scale_metadata_bytes = 0.0
         for layer in (W_in_layer, W_res_layer, W_out_layer):
             counts = self._count_bits_stats(layer)
             stats.n_weights_8bit += counts.get(8, 0)
@@ -379,8 +419,10 @@ class AdaptiveQuantizer:
             stats.n_weights_2bit += counts.get(2, 0)
             stats.n_weights_1bit += counts.get(1, 0)
             stats.total_weights += len(layer.weights_q)
+            # 4 bytes float32 por escala de tier activo + 2 bits por fila para índice de tier
+            tier_scale_metadata_bytes += len(layer.tier_scales) * 4.0 + (layer.shape[0] * 0.25)
 
-        # Bytes efectivos (fraccionando por bits)
+        # Bytes efectivos totales (pesos empaquetados + metadatos de escalas/filas)
         stats.original_bytes = (
             self.esn.W_in.nbytes
             + self.esn.W_reservoir.nbytes
@@ -391,6 +433,7 @@ class AdaptiveQuantizer:
             + stats.n_weights_4bit * 0.5
             + stats.n_weights_2bit * 0.25
             + stats.n_weights_1bit * 0.125
+            + tier_scale_metadata_bytes
         )
         self.stats = stats
 

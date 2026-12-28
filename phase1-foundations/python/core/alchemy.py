@@ -102,6 +102,7 @@ class AlchemicalConfig:
     # Filtro Kalman (Albedo)
     kalman_process_noise: float = 0.01
     kalman_measurement_noise: float = 0.1
+    use_rts_smoother: bool = True
     
     # Limpieza de datos
     remove_outliers: bool = True
@@ -120,9 +121,13 @@ class AlchemicalConfig:
 
 class KalmanFilter:
     """
-    Filtro de Kalman simplificado para purificación de señales.
+    Filtro de Kalman escalar con actualización de covarianza en forma de Joseph
+    y suavizador retrospectivo Rauch-Tung-Striebel (RTS) de fase cero.
     
-    "El Mercurio Filosófico" - Extrae la esencia de la materia prima.
+    Garantías matemáticas:
+    - Forma de Joseph: P = (1 - K)² P_pred + K² R > 0 (inmune a pérdida de positividad).
+    - Inicialización sin sesgo DC en secuencias (x_0 = y_0, P_0 = R).
+    - Suavizador RTS opcional para eliminar el retardo de fase en procesamiento por bloques.
     """
     
     def __init__(self, process_noise: float = 0.01, measurement_noise: float = 0.1):
@@ -131,8 +136,8 @@ class KalmanFilter:
             process_noise: Q - Varianza del proceso
             measurement_noise: R - Varianza de la medición
         """
-        self.Q = process_noise
-        self.R = measurement_noise
+        self.Q = max(float(process_noise), 1e-12)
+        self.R = max(float(measurement_noise), 1e-12)
         
         # Estado inicial
         self.x = 0.0  # Estimación del estado
@@ -140,7 +145,7 @@ class KalmanFilter:
         
     def update(self, measurement: float) -> float:
         """
-        Actualiza el filtro con una nueva medición.
+        Actualiza el filtro con una nueva medición usando forma de Joseph.
         
         Args:
             measurement: Valor medido (ruidoso)
@@ -148,34 +153,69 @@ class KalmanFilter:
         Returns:
             Valor filtrado (purificado)
         """
-        # Predicción (en este caso simple, estado = estado anterior)
+        # Predicción (modelo random-walk)
         x_pred = self.x
         P_pred = self.P + self.Q
         
-        # Actualización
-        K = P_pred / (P_pred + self.R)  # Ganancia de Kalman
+        # Actualización con ganancia óptima y covarianza en forma de Joseph
+        K = P_pred / (P_pred + self.R)
         self.x = x_pred + K * (measurement - x_pred)
-        self.P = (1 - K) * P_pred
+        one_minus_k = 1.0 - K
+        self.P = one_minus_k * one_minus_k * P_pred + K * K * self.R
         
         return self.x
     
-    def filter_sequence(self, data: np.ndarray) -> np.ndarray:
+    def filter_sequence(self, data: np.ndarray, use_rts: bool = False) -> np.ndarray:
         """
-        Filtra una secuencia completa.
+        Filtra una secuencia completa (opcionalmente con suavizado RTS fase cero).
+        
+        Inicializa el estado en el primer valor de la serie para eliminar el
+        transitorio de arranque cuando la señal tiene offset DC no nulo.
         
         Args:
             data: Array de datos crudos
+            use_rts: Si True aplica pase hacia atrás Rauch-Tung-Striebel (fase cero)
             
         Returns:
             Array de datos filtrados
         """
+        arr = np.asarray(data, dtype=np.float64)
+        n = len(arr)
+        if n == 0:
+            return arr.copy()
+
         self.reset()
-        filtered = np.zeros_like(data)
-        
-        for i, val in enumerate(data):
-            filtered[i] = self.update(float(val))
-            
-        return filtered
+        # Inicialización sin sesgo DC en la primera muestra
+        self.x = float(arr[0])
+        self.P = self.R
+
+        filtered = np.empty(n, dtype=np.float64)
+        p_filt = np.empty(n, dtype=np.float64)
+        p_pred_arr = np.empty(n, dtype=np.float64)
+
+        filtered[0] = self.x
+        p_filt[0] = self.P
+        p_pred_arr[0] = self.P + self.Q
+
+        for i in range(1, n):
+            p_pred_arr[i] = self.P + self.Q
+            filtered[i] = self.update(float(arr[i]))
+            p_filt[i] = self.P
+
+        if not use_rts or n < 2:
+            return filtered
+
+        # Pase hacia atrás Rauch-Tung-Striebel (RTS): estimador MMSE de fase cero
+        smoothed = filtered.copy()
+        for i in range(n - 2, -1, -1):
+            c_i = p_filt[i] / max(p_pred_arr[i + 1], 1e-12)
+            smoothed[i] = filtered[i] + c_i * (smoothed[i + 1] - filtered[i])
+
+        return smoothed
+
+    def smooth_sequence(self, data: np.ndarray) -> np.ndarray:
+        """Ejecuta filtrado Kalman + suavizado retrospectivo RTS de fase cero."""
+        return self.filter_sequence(data, use_rts=True)
     
     def reset(self):
         """Reinicia el filtro a estado inicial."""
@@ -317,9 +357,9 @@ class AlchemicalPipeline:
         
         original_variance = np.var(data) if len(data) > 1 else 0
         
-        # Paso 1: Filtro de Kalman
+        # Paso 1: Filtro de Kalman (con suavizador RTS fase cero si está habilitado)
         self.kalman.reset()
-        filtered = self.kalman.filter_sequence(data)
+        filtered = self.kalman.filter_sequence(data, use_rts=self.config.use_rts_smoother)
         
         # Paso 2: Eliminar outliers
         if self.config.remove_outliers and len(filtered) > 1:
@@ -371,7 +411,7 @@ class AlchemicalPipeline:
         self, 
         data: Optional[np.ndarray] = None,
         esn: Optional[Any] = None,
-        prediction_horizon: int = 1  # Reservado para predicción multi-paso (futuro)
+        prediction_horizon: int = 1
     ) -> Dict[str, Any]:
         """
         RUBEDO - Fase de Iluminación 🔴
@@ -379,24 +419,21 @@ class AlchemicalPipeline:
         "La Piedra Filosofal transforma el plomo en oro."
         
         Ejecuta la inferencia final usando el ESN entrenado.
-        Esta es la transformación final de datos puros en conocimiento.
+        Soporta inferencia de 1 paso o pronóstico multi-paso autoregresivo
+        cuando `prediction_horizon > 1`.
         
         Args:
             data: Datos purificados (usa albedo_result si None)
             esn: EchoStateNetwork entrenado para inferencia
-            prediction_horizon: Cuántos pasos predecir (reservado para uso futuro)
+            prediction_horizon: Pasos a predecir hacia adelante (>= 1)
             
         Returns:
             Diccionario con:
-            - 'gold': La predicción/inferencia (La Piedra Filosofal)
+            - 'gold': La predicción/inferencia (escalar/vector o secuencia multi-paso)
             - 'confidence': Nivel de confianza
             - 'transmutation_complete': bool
-            
-        Note:
-            prediction_horizon será implementado en una futura versión para
-            predicción multi-paso. Actualmente solo se usa el último valor.
         """
-        _ = prediction_horizon  # Silenciar warning - reservado para futuro uso
+        horizon = max(1, int(prediction_horizon))
         start = time.time()
         self._change_phase(AlchemicalPhase.RUBEDO)
         
@@ -418,17 +455,28 @@ class AlchemicalPipeline:
                 # Preparar datos para ESN
                 X = data.reshape(-1, 1) if data.ndim == 1 else data
                 
-                # Predicción
+                # Predicción sobre la secuencia purificada
                 esn.reset()
                 predictions = esn.predict(X)
                 
-                # La última predicción es "el oro"
-                result['gold'] = predictions[-1] if len(predictions) > 0 else predictions
+                if horizon == 1 or len(predictions) == 0:
+                    result['gold'] = predictions[-1] if len(predictions) > 0 else predictions
+                else:
+                    # Pronóstico multi-paso autoregresivo desde el último estado del reservoir
+                    first_step = predictions[-1]
+                    if hasattr(esn, 'predict_generative'):
+                        future_steps = esn.predict_generative(horizon - 1, first_step)
+                        forecast = np.vstack([np.atleast_1d(first_step), future_steps])
+                    else:
+                        forecast = np.repeat(np.atleast_2d(first_step), horizon, axis=0)
+                    result['gold'] = forecast
+                    result['forecast'] = forecast
+                    result['horizon'] = horizon
                 
                 # Calcular confianza basada en estabilidad de predicciones
                 if len(predictions) > 1:
                     pred_std = np.std(predictions[-10:]) if len(predictions) > 10 else np.std(predictions)
-                    result['confidence'] = max(0, min(1, 1 - pred_std))
+                    result['confidence'] = max(0.0, min(1.0, float(1.0 - pred_std)))
                 else:
                     result['confidence'] = 0.5
                     

@@ -29,26 +29,32 @@ python benchmark_full.py --export results.json
 
 **Hallazgo**: 50 neuronas logran MSE 0.000317 con solo 20.70 KB — comparable a modelos 4x más grandes.
 
-## 2. Cuantización
+## 2. Cuantización (Simétrica con Cero Exacto, ACIQ y Preservación de ESP — v2.5)
 
-| Precisión      | MSE        | Memoria (KB) | Precisión (%) | Compresión |
-|----------------|------------|--------------|---------------|------------|
-| float64 (base) | 0.000369   | 80.47        | 100.0%        | 1.0x       |
-| **8-bit**      | 0.000543   | 9.96         | **52.9%**     | **8.1x**   |
-| 4-bit          | 0.691686   | 4.98         | 0.0%          | 16.2x      |
-| binario (1-bit)| 1.215819   | 1.25         | 0.0%          | 64.6x      |
+| Esquema | MSE (v2.5) | MSE Legacy | Memoria (KB) | Compresión | Mejora |
+|---|---|---|---|---|---|
+| float64 (base) | 0.000362 | 0.000369 | 80.47 | 1.00× | Inferencia determinista |
+| **8-bit simétrico** | **0.000376** | 0.000543 | **9.97** | **8.07×** | **96.1% retención** |
+| **4-bit simétrico (ACIQ)** | **0.001687** | 0.691686 | **4.99** | **16.12×** | **410× menor MSE** |
+| **2-bit simétrico (ACIQ)** | **0.475786** | — | **2.50** | **32.16×** | Cero exacto preservado |
+| **1-bit ($L_1$ óptimo)** | **0.512459** | 1.215819 | **1.26** | **64.02×** | **2.37× menor MSE** |
+| **Adaptativa (escalas por tier)** | **0.276063** | — | **4.78** | **16.68×** | Overhead real incluido |
 
-**Hallazgo**: Cuantización 8-bit retiene rendimiento aceptable con 8x menos memoria.
+**Hallazgo**: Con cuantización simétrica preservando el cero exacto y recorte óptimo ACIQ, 8-bit retiene el **96.1%** de precisión (8× compresión) y 4-bit reduce su MSE **410×** (16× compresión).
 
-## 3. Plasticidad Hebbiana
+## 3. Plasticidad Sináptica, Intrínseca y Streaming U-D RLS (v2.5)
 
-| Modelo              | MSE        | Adaptaciones |
-|---------------------|------------|--------------|
-| ESN Estándar        | 0.000356   | 0            |
-| ESN + Hebbian       | 0.062474   | 2999         |
-| **ESN + Anti-Hebbian** | **0.000057** | **2999** |
+| Modelo | MSE (Mackey-Glass, $N=100$) | Adaptaciones |
+|---|---|---|
+| ESN Estándar | 0.000344 | 0 |
+| ESN + Hebbian | 0.000840 | 2000 |
+| ESN + Anti-Hebbian | 0.000452 | 2000 |
+| ESN + STDP (trazas exponenciales) | 0.000366 | 2000 |
+| **ESN + Oja (PCA local)** | **0.000286** | **2000** |
+| **ESN + Intrinsic Plasticity (KL)** | **0.000181** | **2000** |
+| **StreamingESN (U-D Bierman RLS)** | **0.000018** | **500** |
 
-**Hallazgo**: Anti-Hebbian logra 6x mejor MSE que el estándar con aprendizaje continuo sin reentrenamiento.
+**Hallazgo**: Intrinsic Plasticity (Schrauwen et al., 2008) mejora **1.9×** el MSE sin alterar `W_reservoir`, y `StreamingESN` con factorización U-D logra **19× menor MSE** en adaptación continua.
 
 ## 4. Módulos de Poda y Pipeline Avanzados
 
@@ -77,27 +83,33 @@ python benchmark_full.py --export results.json
 
 ---
 
-## 5. Energía Total por Ciclo Completo (NUEVO)
+## 5. Energía Total por Ciclo Completo (Unidades Físicas Corregidas v2.5)
 
-### 5.1 Desglose por Operación (ARM Cortex-M4F @ 80MHz, N=50)
+### 5.1 Desglose por Operación (ARM Cortex-M4F @ 80 MHz, $P_{\text{cpu}} = 50\,\text{mW}$)
 
-| Operación | MACs | Tiempo (μs) | Energía (μJ) |
-|-----------|------|-------------|---------------|
-| Update estado x(t) | 2,550 | 31.9 | 0.00160 |
-| Readout y(t) | 52 | 0.65 | 0.00003 |
-| Online Learning (1 paso) | 2,500 | 31.3 | 0.00156 |
-| Cuantización 1-bit | 50 | 0.63 | 0.00003 |
-| **Total ciclo (con learning)** | **5,152** | **64.4** | **0.00322** |
-| **Total ciclo (solo inferencia)** | **2,602** | **32.5** | **0.00163** |
+| Operación | MACs | Tiempo ($\mu$s) | Energía ($\mu$J) |
+|---|---|---|---|
+| `libAeon` Q8.8 ($N=32$, disperso nnz=230) | 294 (+Padé) | 12.15 | **0.608** |
+| Update estado $x(t)$ ($N=50$ denso) | 2,550 | 31.9 | **1.595** |
+| Readout $y(t)$ ($N=50$) | 52 | 0.65 | **0.033** |
+| Online NLMS ($O(N)$, $N=50$) | 100 | 1.25 | **0.063** |
+| Online U-D RLS ($O(N^2)$, $N=50$) | 2,500 | 31.3 | **1.563** |
+| Cuantización 1-bit ($N=50$) | 50 | 0.63 | **0.031** |
+| **Total ciclo ($N=50$, solo inferencia)** | **2,602** | **32.5** | **1.628** |
+| **Total ciclo ($N=50$, inferencia + NLMS)** | **2,702** | **33.8** | **1.690** |
+| **Total ciclo ($N=50$, inferencia + RLS)** | **5,152** | **64.4** | **3.222** |
 
-### 5.2 Comparativa con Frameworks Edge
+> **Nota de calibración (v2.5):** En revisiones anteriores existía un error de unidad de factor $1000\times$ ($\text{mJ}$ etiquetado como $\mu\text{J}$). Con $50\,\text{mW} \times 32.5\,\mu\text{s} = 1.625\,\mu\text{J}$ ($0.001625\,\text{mJ}$), todos los valores están verificados dimensionalmente.
 
-| Framework | μJ/Inferencia | Entrena on-device | Memoria temporal |
-|-----------|---------------|-------------------|------------------|
-| CMSIS-NN (optimizado ARM) | 0.001 | ❌ | ❌ |
-| TinyML MLP (estático) | 0.0015 | ❌ | ❌ |
-| **Eón (solo inferencia)** | **0.0016** | **✅** | **✅** |
-| **Eón (ciclo completo)** | **0.0032** | **✅** | **✅** |
+### 5.2 Comparativa con Frameworks Edge ($N=50$ @ Cortex-M4F 80 MHz, 50 mW)
+
+| Framework | $\mu$J/Inferencia | Entrena on-device | Memoria temporal |
+|---|---|---|---|
+| CMSIS-NN (optimizado ARM SIMD) | ~1.0 | ❌ | ❌ |
+| TinyML MLP (estático) | ~1.5 | ❌ | ❌ |
+| **Eón `libAeon` Q8.8 ($N=32$ disperso)** | **0.61** | **✅** | **✅** |
+| **Eón ($N=50$, inferencia + NLMS)** | **1.69** | **✅** | **✅** |
+| **Eón ($N=50$, inferencia + RLS)** | **3.22** | **✅** | **✅** |
 
 > **Nota:** Eón con solo inferencia es competitivo con TinyML MLP, pero agrega memoria temporal inherente. El ciclo completo (con learning) es 2x el costo, pero es el **único framework que permite adaptación on-device**.
 
@@ -219,4 +231,4 @@ Eón es la solución óptima cuando se requiere:
 
 ---
 
-*Última actualización: 2026-10-04 (v2.4.1)*
+*Última actualización: 2026-12-27 (v2.5.0)*

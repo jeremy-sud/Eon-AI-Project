@@ -170,8 +170,12 @@ class AnomalyDetector:
         # Callbacks para alertas
         self._callbacks: List[Callable[[AnomalyEvent], None]] = []
         
-        # Estado anterior para predicción
+        # Estado anterior para predicción causal 1-paso sin reiniciar el reservoir
         self._last_input: Optional[np.ndarray] = None
+        self._last_prediction: Optional[np.ndarray] = None
+        self.use_robust_stats: bool = False
+        self.median_error: float = 0.0
+        self.mad_error: float = 1.0
         
         logger.info(f"AnomalyDetector inicializado: threshold={threshold_sigma}σ, window={window_size}")
     
@@ -218,19 +222,24 @@ class AnomalyDetector:
         
         errors = np.array(errors)
         
-        # Calcular estadísticas de baseline
+        # Calcular estadísticas de baseline (estándar y robustas Median/MAD)
         self.mean_error = float(np.mean(errors))
         self.std_error = float(np.std(errors))
+        self.median_error = float(np.median(errors))
+        mad = float(np.median(np.abs(errors - self.median_error)))
+        self.mad_error = max(1.4826 * mad, 1e-10)
         
         # Evitar división por cero
         if self.std_error < 1e-10:
             self.std_error = 1e-10
             logger.warning("std_error muy pequeño, ajustado a 1e-10")
         
-        # Inicializar buffer con errores históricos
+        # Inicializar buffer con errores históricos y última predicción continua
         for e in errors[-self.window_size:]:
             self.error_history.append(e)
         
+        self._last_input = normal_data[-1:].copy()
+        self._last_prediction = self.esn.predict(self._last_input)
         self.is_calibrated = True
         self.stats.mean_error = self.mean_error
         self.stats.std_error = self.std_error
@@ -241,7 +250,11 @@ class AnomalyDetector:
     
     def detect(self, new_point: np.ndarray) -> Tuple[bool, float, Optional[AnomalyEvent]]:
         """
-        Detecta si un nuevo punto es anómalo.
+        Detecta si un nuevo punto es anómalo usando predicción causal continua.
+        
+        Preserva la memoria recurrente del ESN (sin reiniciar el reservoir entre
+        muestras), compara u(t) contra la predicción hecha en t-1, y protege el
+        baseline adaptativo contra envenenamiento por anomalías (anomaly masking).
         
         Args:
             new_point: Nuevo valor a evaluar (n_inputs,)
@@ -253,44 +266,47 @@ class AnomalyDetector:
             raise RuntimeError("Detector no calibrado. Llama fit_baseline() primero.")
         
         # Asegurar dimensiones
+        new_point = np.asarray(new_point, dtype=np.float64)
         if new_point.ndim == 1:
             new_point = new_point.reshape(1, -1)
         
-        # Predecir valor actual basado en estado anterior
-        prediction = self.esn.predict(new_point)
-        
-        # Calcular error (usamos el estado anterior para la predicción real)
-        if self._last_input is not None:
-            # Predecir este punto basado en el anterior
-            self.esn.reset()
-            _ = self.esn.predict(self._last_input)  # Actualizar estado
-            actual_pred = self.esn.predict(new_point)
-            error = float(np.mean(np.abs(new_point - actual_pred)))
+        # 1. Comparar la observación actual u(t) con la predicción hecha en t-1
+        if self._last_prediction is not None:
+            predicted_for_current = self._last_prediction
+            error = float(np.mean(np.abs(new_point - predicted_for_current)))
+            # Avanzar estado continuo del ESN para predecir t+1 (sin reset)
+            next_prediction = self.esn.predict(new_point)
         else:
-            # Primera muestra, usar predicción directa
-            error = float(np.mean(np.abs(new_point - prediction)))
+            # Primera muestra tras reset(): predecir y evaluar contra el estado inicial
+            next_prediction = self.esn.predict(new_point)
+            predicted_for_current = next_prediction
+            error = float(np.mean(np.abs(new_point - predicted_for_current)))
         
-        # Guardar para siguiente iteración
+        # Guardar estado causal para el siguiente paso t+1
         self._last_input = new_point.copy()
+        self._last_prediction = next_prediction
         
-        # Calcular z-score
-        z_score = (error - self.mean_error) / self.std_error
+        # 2. Calcular z-score (estándar o robusto Median/MAD)
+        if self.use_robust_stats:
+            z_score = (error - self.median_error) / self.mad_error
+        else:
+            z_score = (error - self.mean_error) / self.std_error
         
         # Determinar severidad
         severity = self._get_severity(z_score)
         is_anomaly = severity in [AnomalySeverity.ANOMALY, AnomalySeverity.CRITICAL]
         
-        # Actualizar estadísticas
+        # Actualizar estadísticas (excluir anomalías confirmadas para evitar masking/poisoning)
         self.stats.samples_processed += 1
         
-        if self.adaptive:
+        if self.adaptive and not is_anomaly:
             self._update_statistics(error)
         
         # Crear evento si es anomalía
         event = None
         if severity != AnomalySeverity.NORMAL:
             event = self._create_event(
-                new_point, prediction, error, z_score, severity
+                new_point, predicted_for_current, error, z_score, severity
             )
             self._record_event(event)
             
@@ -387,13 +403,16 @@ class AnomalyDetector:
         logger.info(f"{event.severity.value.upper()}: z={event.z_score:.2f}, error={event.error:.6f}")
     
     def _update_statistics(self, error: float):
-        """Actualiza estadísticas móviles."""
+        """Actualiza estadísticas móviles (media/std y Median/MAD robustas)."""
         self.error_history.append(error)
         
         if len(self.error_history) >= self.warmup_samples:
             errors = np.array(self.error_history)
             self.mean_error = float(np.mean(errors))
             self.std_error = float(np.std(errors))
+            self.median_error = float(np.median(errors))
+            mad = float(np.median(np.abs(errors - self.median_error)))
+            self.mad_error = max(1.4826 * mad, 1e-10)
             
             if self.std_error < 1e-10:
                 self.std_error = 1e-10
@@ -437,6 +456,7 @@ class AnomalyDetector:
         self.stats.mean_error = self.mean_error
         self.stats.std_error = self.std_error
         self._last_input = None
+        self._last_prediction = None
         self.esn.reset()
         logger.info("Detector reseteado")
     

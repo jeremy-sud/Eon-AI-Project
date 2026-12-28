@@ -415,6 +415,8 @@ class MetaSeedLearner:
         filter_margin = max(0.40, (mx - mn) * 1.5)
         filter_min = mn - filter_margin
         filter_max = mx + filter_margin
+        v0_filter = np.random.default_rng(42).standard_normal(self.miner.reservoir_size)
+        v0_filter /= max(float(np.linalg.norm(v0_filter)), 1e-12)
 
         for attempt, seed in enumerate(all_seeds[:max_attempts]):
             if seed <= 0:
@@ -423,7 +425,7 @@ class MetaSeedLearner:
 
             # Etapa 1: Filtro rápido O(k * n^2) para descartar matrices con radio lejano
             if use_fast_filter:
-                fast_est = self.miner._fast_spectral_radius(matrix, max_iter=8)
+                fast_est = self.miner._fast_spectral_radius(matrix, max_iter=8, v0=v0_filter)
                 est_dist = abs(fast_est - target_center)
                 if (fast_est < filter_min or fast_est > filter_max) and est_dist > best_dist:
                     continue

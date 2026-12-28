@@ -145,12 +145,66 @@ class AeonCore {
   }
 
   /**
-   * Escala los pesos del reservorio según el radio espectral actual
+   * Estima el radio espectral exacto del reservorio disperso usando promedio
+   * geométrico de Gelfand exp(mean(log(||W v_k||))) en 24 pasos.
+   */
+  computeSpectralRadius(weights = this.sparseWeights) {
+    const n = this.config.reservoirSize;
+    if (weights.length === 0 || n === 0) return 0;
+
+    const v = new Float64Array(n);
+    const w = new Float64Array(n);
+    let rState = (0x9e3779b9 ^ weights.length) >>> 0;
+    let norm = 0;
+    for (let i = 0; i < n; i++) {
+      rState ^= (rState << 13) >>> 0;
+      rState ^= rState >>> 17;
+      rState ^= (rState << 5) >>> 0;
+      rState = rState >>> 0;
+      v[i] = rState / 2147483648.0 - 1.0;
+      norm += v[i] * v[i];
+    }
+    norm = Math.sqrt(norm);
+    if (norm < 1e-12) return 0;
+    for (let i = 0; i < n; i++) v[i] /= norm;
+
+    const warmup = 8;
+    const measure = 16;
+    let logSum = 0;
+    let counted = 0;
+
+    for (let iter = 0; iter < warmup + measure; iter++) {
+      w.fill(0);
+      for (let k = 0; k < this.sparseIndices.length; k++) {
+        const idx = this.sparseIndices[k];
+        const i = Math.floor(idx / n);
+        const j = idx % n;
+        w[i] += weights[k] * v[j];
+      }
+      let wNorm = 0;
+      for (let i = 0; i < n; i++) wNorm += w[i] * w[i];
+      wNorm = Math.sqrt(wNorm);
+      if (wNorm < 1e-12) return 0;
+      if (iter >= warmup) {
+        logSum += Math.log(wNorm);
+        counted++;
+      }
+      const invNorm = 1.0 / wNorm;
+      for (let i = 0; i < n; i++) v[i] = w[i] * invNorm;
+    }
+
+    return counted > 0 ? Math.exp(logSum / counted) : 0;
+  }
+
+  /**
+   * Escala los pesos del reservorio al radio espectral exacto (ESP)
    */
   _rescaleReservoirWeights() {
-    const { reservoirSize, spectralRadius } = this.config;
-    const avgDegree = Math.max(1, this.sparseBaseWeights.length / reservoirSize);
-    const scale = spectralRadius / Math.sqrt(avgDegree);
+    const baseRho = this.computeSpectralRadius(this.sparseBaseWeights);
+    const scale =
+      baseRho > 1e-6
+        ? this.config.spectralRadius / baseRho
+        : this.config.spectralRadius;
 
     this.sparseWeights = new Array(this.sparseBaseWeights.length);
     for (let i = 0; i < this.sparseBaseWeights.length; i++) {
@@ -246,13 +300,11 @@ class AeonCore {
 
     this.reset();
 
-    const StS = [];
-    const StY = [];
+    const StS = Array.from({ length: reservoirSize }, () => new Float64Array(reservoirSize));
+    const StY = Array.from({ length: reservoirSize }, () => new Float64Array(outputSize));
 
     for (let i = 0; i < reservoirSize; i++) {
-      StS[i] = new Float32Array(reservoirSize);
-      StS[i][i] = 1e-3; // Regularización Ridge
-      StY[i] = new Float32Array(outputSize);
+      StS[i][i] = 1e-3; // Regularización Ridge SPD
     }
 
     for (let t = 0; t < inputs.length; t++) {
@@ -274,54 +326,46 @@ class AeonCore {
       }
     }
 
-    // Invertir StS usando Gauss-Jordan con pivoteo parcial
-    const inv = [];
-    for (let i = 0; i < reservoirSize; i++) {
-      inv[i] = new Float32Array(reservoirSize);
-      inv[i][i] = 1;
-    }
+    // Factorización de Cholesky in-place (StS = L * L^T, O(N^3 / 3) sin pivoteo)
+    for (let j = 0; j < reservoirSize; j++) {
+      let sum = 0;
+      for (let k = 0; k < j; k++) {
+        sum += StS[j][k] * StS[j][k];
+      }
+      const diag = Math.max(StS[j][j] - sum, 1e-12);
+      StS[j][j] = Math.sqrt(diag);
 
-    for (let col = 0; col < reservoirSize; col++) {
-      let maxRow = col;
-      for (let row = col + 1; row < reservoirSize; row++) {
-        if (Math.abs(StS[row][col]) > Math.abs(StS[maxRow][col])) {
-          maxRow = row;
+      for (let i = j + 1; i < reservoirSize; i++) {
+        let off = 0;
+        for (let k = 0; k < j; k++) {
+          off += StS[i][k] * StS[j][k];
         }
-      }
-
-      if (maxRow !== col) {
-        [StS[col], StS[maxRow]] = [StS[maxRow], StS[col]];
-        [inv[col], inv[maxRow]] = [inv[maxRow], inv[col]];
-      }
-
-      const pivot = Math.abs(StS[col][col]) > 1e-10 ? StS[col][col] : 1e-10;
-      for (let k = 0; k < reservoirSize; k++) {
-        StS[col][k] /= pivot;
-        inv[col][k] /= pivot;
-      }
-
-      for (let row = 0; row < reservoirSize; row++) {
-        if (row !== col) {
-          const factor = StS[row][col];
-          if (factor !== 0) {
-            for (let k = 0; k < reservoirSize; k++) {
-              StS[row][k] -= factor * StS[col][k];
-              inv[row][k] -= factor * inv[col][k];
-            }
-          }
-        }
+        StS[i][j] = (StS[i][j] - off) / StS[j][j];
       }
     }
 
-    // Calcular W_out = inv * StY
+    // Resolver L * z = StY y L^T * w = z
+    const z = new Float64Array(reservoirSize);
+    const w = new Float64Array(reservoirSize);
+
     for (let o = 0; o < outputSize; o++) {
       for (let i = 0; i < reservoirSize; i++) {
         let sum = 0;
-        for (let k = 0; k < reservoirSize; k++) {
-          sum += inv[i][k] * StY[k][o];
+        for (let k = 0; k < i; k++) {
+          sum += StS[i][k] * z[k];
         }
-        sum = Math.max(-4, Math.min(4, sum));
-        this.W_out[o * reservoirSize + i] = sum;
+        z[i] = (StY[i][o] - sum) / StS[i][i];
+      }
+
+      for (let i = reservoirSize - 1; i >= 0; i--) {
+        let sum = 0;
+        for (let k = i + 1; k < reservoirSize; k++) {
+          sum += StS[k][i] * w[k];
+        }
+        let val = (z[i] - sum) / StS[i][i];
+        val = Math.max(-16, Math.min(16, val));
+        w[i] = val;
+        this.W_out[o * reservoirSize + i] = val;
       }
     }
 

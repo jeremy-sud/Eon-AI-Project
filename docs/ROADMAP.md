@@ -1,8 +1,8 @@
 # 🗺️ Eón AI: Roadmap de Ingeniería y Fundamentos Matemáticos (v2.5 – v3.5)
 
-**Versión:** 2.5.0-dev  
-**Fecha de actualización:** 2026-10-04  
-**Estado:** Activo / En ejecución  
+**Versión:** 2.5.0  
+**Fecha de actualización:** 2026-12-27  
+**Estado:** Fase 13 Completada / Fase 14 en curso  
 **Autores:** SenseLab — Equipo de Arquitectura e Investigación Edge AI  
 
 ---
@@ -35,43 +35,29 @@ Este roadmap establece la ruta de evolución técnica para transformar a Eón en
 
 ---
 
-## 🔬 Fase 13 (v2.5): Control Numérico y Estabilidad Dinámica
+## 🔬 Fase 13 (v2.5): Control Numérico y Estabilidad Dinámica `[COMPLETADA]`
 
-### 13.1 Monitor Online de Estabilidad (Lyapunov & Spectral Radius Guard)
+### 13.1 Monitor Online de Estabilidad (Lyapunov Benettin QR & Arnoldi Spectral Guard) `[COMPLETADO]`
 * **Problema:** En adaptación continua (aprendizaje online Hebbiano o Recursive Ridge), las modificaciones dinámicas en $W$ o la presencia de ráfagas de entrada de alta amplitud pueden desestabilizar el reservoir, violando la Echo State Property ($\rho(W) \ge 1$) y generando oscilaciones caóticas indeseadas o saturación de estados.
 * **Fundamento Matemático:**
-  - Estimación en tiempo real del Máximo Exponente de Lyapunov local ($\lambda_{\max}$):
-    $$\lambda_{\max} \approx \frac{1}{\tau} \ln \left( \frac{\|\delta x(t + \tau)\|}{\|\delta x(t)\|} \right)$$
-  - Condición de estabilidad asintótica: $\lambda_{\max} < 0$.
-  - Algoritmo de Power Iteration incremental $O(N^2)$ cada $K$ ciclos para monitorear $\rho(W)$:
-    $$w^{(k+1)} = \frac{W x^{(k)}}{\|W x^{(k)}\|_2}, \quad \lambda^{(k+1)} = (w^{(k+1)})^T W w^{(k+1)}$$
+  - Cálculo exacto en espacio tangente (Benettin QR) del Máximo Exponente y Espectro de Lyapunov sobre el Jacobiano de la Leaky-ESN:
+    $$J(t) = (1 - \alpha) I + \alpha \cdot \operatorname{diag}(1 - \tanh^2(a(t))) W, \qquad \lambda_i = \lim_{T\to\infty}\frac{1}{T}\sum_{t=1}^T \ln |R_{ii}(t)|$$
+  - Condición de estabilidad asintótica: $\lambda_{\max} < 0$ y $\rho_{\text{eff}} = \rho((1-\alpha)I + \alpha W) < 1$.
+  - Iteración de Arnoldi en subespacio de Krylov $O(m N^2)$ con cota de Gershgorin/Schur $O(N^2)$ para capturar eigenvalores dominantes complejos conjugados sin oscilación.
 * **Implementación:**
-  - Si $\rho(W) > \rho_{\text{target}}$ (típicamente $0.90$), aplicar contracción instantánea $W \leftarrow \left(\frac{\rho_{\text{target}}}{\rho(W)}\right) W$.
-  - Módulo: `phase1-foundations/python/esn/stability_guard.py` y función C `aeon_check_stability()` en `libAeon.c`.
-* **Criterio de Aceptación:** Cero divergencias de estados en series Mackey-Glass caóticas tras $10^6$ pasos con plasticidad activa.
+  - `phase1-foundations/python/esn/stability_guard.py` (`StabilityGuard.update_jacobian_lyapunov`, `compute_lyapunov_spectrum`), `utils/matrix_init.py` (Arnoldi + `compute_effective_spectral_radius`) y C `aeon_check_stability()` / `aeon_spectral_radius()` en `libAeon.c`.
 
-### 13.2 Optimización Analítica de Capacidad de Memoria ($MC$)
-* **Problema:** Los hiperparámetros $(\alpha, \rho, s_{in})$ se eligen frecuentemente por heurística empírica, lo que subutiliza el potencial temporal del reservoir para señales con retardo largo.
+### 13.2 Optimización Analítica de Capacidad de Memoria ($MC$) `[COMPLETADO]`
 * **Fundamento Matemático:**
-  - Capacidad de memoria lineal de Jaeger:
-    $$MC = \sum_{k=1}^{k_{\max}} \frac{\text{Cov}^2(u(t-k), y_k(t))}{\text{Var}(u(t-k)) \cdot \text{Var}(y_k(t))} \le N$$
-  - Sintonización acoplada de la tasa de fuga $\alpha$ con la autocorrelación de la señal de entrada $R_{uu}(\tau)$:
-    $$\alpha_{\text{opt}} \approx 1 - \exp\left(-\frac{\Delta t}{\tau_{\text{corr}}}\right)$$
-* **Implementación:**
-  - Calibrador automático en `phase1-foundations/python/esn/memory_tuner.py` que calcula $R_{uu}(\tau)$ de una ventana de calibración y ajusta automáticamente $(\alpha, \rho)$ antes del deployment.
-* **Criterio de Aceptación:** Maximización de $MC \ge 0.75 \cdot N$ para $N=50$ neuronas en señales con correlación temporal prolongada.
+  - Capacidad de memoria lineal insesgada de Jaeger evaluada fuera de muestra con una única factorización Cholesky y umbral de ruido de Dambre et al. (2012):
+    $$MC = \sum_{k=1}^{k_{\max}} r^2_{\text{test}}(u(t-k), y_k(t)) \le N$$
+  - Autocorrelación exacta $O(N \log N)$ vía FFT Wiener-Khinchin con interpolación sub-muestra de $\tau_{\text{corr}}$ y acoplamiento $\alpha_{\text{opt}} = 1 - \exp(-\Delta t / \tau_{\text{corr}})$.
+* **Implementación:** `phase1-foundations/python/esn/memory_tuner.py`.
 
-### 13.3 Recursive Least Squares (RLS) con Factor de Olvido Exponencial y Descomposición U-D
-* **Problema:** La actualización recursiva estándar acumula errores de redondeo en aritmética de 32 bits, perdiendo la propiedad de matriz definida positiva de $P(t)$, causando inestabilidad numérica en despliegues de meses sin reinicio.
+### 13.3 Recursive Least Squares (RLS) con Factorización U-D y Anti-Windup `[COMPLETADO]`
 * **Fundamento Matemático:**
-  - RLS con factor de olvido exponencial $\beta \in [0.98, 0.9995]$:
-    $$k(t) = \frac{P(t-1) z(t)}{\beta + z(t)^T P(t-1) z(t)}$$
-    $$W_{\text{out}}(t) = W_{\text{out}}(t-1) + e(t) k(t)^T$$
-    $$P(t) = \frac{1}{\beta} \left[ P(t-1) - k(t) z(t)^T P(t-1) \right]$$
-  - Factorización $P(t) = U(t) D(t) U(t)^T$ (Bierman-Thornton UD Factorization) para garantizar numéricamente $P(t) \succ 0$ en microcontroladores de precisión limitada.
-* **Implementación:**
-  - Implementación en `phase1-foundations/python/learning/ud_rls.py` y port nativo en C `libAeon_rls_ud.c`.
-* **Criterio de Aceptación:** MSE acotado sin degradación ni NaN tras 100,000 ciclos de aprendizaje continuo en Cortex-M4F sin FPU de 64 bits.
+  - Factorización $P(t) = U(t) D(t) U(t)^T$ (Bierman-Thornton) vectorizada en NumPy con acotamiento anti-windup $D_j \in [d_{\min}, d_{\max}]$, garantizando $P(t) \succ 0$ incluso en períodos prolongados de baja excitación.
+* **Implementación:** `phase1-foundations/python/learning/ud_rls.py` integrada por defecto en `phase1-foundations/python/esn/streaming_esn.py`.
 
 ### 13.4 Reservoirs Ortogonales y Simplécticos `[COMPLETADO]`
 * **Problema:** Los reservoirs generados con pesos gaussianos aleatorios tienen una distribución de eigenvalores en el plano complejo con alta varianza, provocando modos resonantes espurios y amortiguamiento desbalanceado.
@@ -122,11 +108,11 @@ Este roadmap establece la ruta de evolución técnica para transformar a Eón en
     - `arm_dot_prod_q15()` / `arm_mat_vec_mult_q15()` para el update del reservoir:
       $$x_i(t) = (1-\alpha) x_i(t-1) + \alpha \cdot \text{tanh\_q15}\left( \text{dot\_q15}(W_{in, i}, u) + \text{sparse\_dot\_q15}(W_i, x) \right)$$
     - Uso de instrucciones de hardware de ciclo único `__SMLAD` (Dual 16-bit Signed Multiply with 32-bit Accumulate).
-* **Impacto Energético Proyectado:**
+* **Impacto Energético Proyectado ($N=50$ denso @ 80 MHz, 50 mW):**
   | Plataforma | Implementación | Latencia ($N=50$) | Energía / Inferencia |
   |------------|----------------|-------------------|----------------------|
-  | Cortex-M4F @ 80MHz | C genérico actual | 31.9 µs | 0.00160 µJ |
-  | Cortex-M4F @ 80MHz | **CMSIS-DSP SIMD** | **8.4 µs** (3.8× más rápido) | **0.00042 µJ** (3.8× ahorro) |
+  | Cortex-M4F @ 80MHz | C genérico actual | 31.9 µs | 1.60 µJ |
+  | Cortex-M4F @ 80MHz | **CMSIS-DSP SIMD** | **8.4 µs** (3.8× más rápido) | **0.42 µJ** (3.8× ahorro) |
 * **Criterio de Aceptación:** Inferencia sub-10 µs en STM32F401 / Due.
 
 ### 14.2 Instrucciones Vectoriales para ESP32-S3 (ESP-DSP PIE)
@@ -251,7 +237,7 @@ Este roadmap establece la ruta de evolución técnica para transformar a Eón en
 
 ## 📈 Métricas Globales de Éxito del Roadmap (Target v3.0)
 
-1. **Eficiencia Energética:** Reducción de la energía por inferencia en ARM Cortex-M4 a **$< 0.0005$ µJ** (actualmente $0.0016$ µJ).
+1. **Eficiencia Energética:** Reducción de la energía por inferencia ($N=50$ denso) en ARM Cortex-M4 a **$< 0.50$ µJ** (actualmente $1.60$ µJ; `libAeon` Q8.8 disperso $N=32$ ya logra $0.61$ µJ).
 2. **Huella de Memoria Flash:** Mantener el núcleo C en **$< 4$ KB de Flash** y el reservoir $N=50$ en **$< 250$ bytes de RAM** para inferencia pura en modo AOT.
 3. **Autonomía Operativa de Batería:** Superar los **10 años** de operación continua en monitorización con celda de litio no recargable y **$> 20$ días** en transmisión de telemetría LoRa activa periódica.
 4. **Resiliencia Numérica:** Cero desbordamientos, valores NaN o degradación de estabilidad demostrados tras 1,000,000 de ciclos continuos de adaptación online.

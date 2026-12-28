@@ -35,6 +35,12 @@ import numpy as np
 from typing import Optional, List, Tuple, Literal
 from dataclasses import dataclass
 
+try:
+    from utils.matrix_init import compute_spectral_radius, ridge_regression
+    _UTILS_AVAILABLE = True
+except ImportError:
+    _UTILS_AVAILABLE = False
+
 
 @dataclass
 class FractalLevel:
@@ -90,55 +96,50 @@ class MicroReservoir:
         W *= mask
         
         # Escalar al radio espectral
-        eigenvalues = np.abs(np.linalg.eigvals(W))
-        if eigenvalues.max() > 0:
-            W *= spectral_radius / eigenvalues.max()
+        if _UTILS_AVAILABLE:
+            current_radius = compute_spectral_radius(W, method='auto', rng=self.rng)
+        else:
+            eigenvalues = np.abs(np.linalg.eigvals(W))
+            current_radius = float(eigenvalues.max()) if len(eigenvalues) > 0 else 0.0
+        if current_radius > 0:
+            W *= spectral_radius / current_radius
         
         self.W_internal = W
         
         # Estado interno
         self.state = np.zeros(n_internal)
         
-        # Acumulador para escala temporal
-        # Permite que este micro-reservoir "piense más lento"
+        # Integración continua multi-escala (leaky-integrator exacto):
+        # alpha = 1 - exp(-1 / tau) soporta escalas fraccionarias (ej. 1.5x) sin aliasing
+        self.leak_alpha = float(np.clip(1.0 - np.exp(-1.0 / max(1e-3, time_scale)), 0.02, 1.0)) if time_scale > 1.0 else 1.0
         self._accumulated_input = np.zeros(n_inputs)
         self._accumulation_count = 0
         self._update_threshold = max(1, int(time_scale))
     
     def update(self, input_vec: np.ndarray, noise: float = 0.001) -> np.ndarray:
         """
-        Actualiza el estado del micro-reservoir.
+        Actualiza el estado del micro-reservoir usando dinámica leaky-integrator
+        continua acoplada a `time_scale` (sin cuantización escalonada).
         
-        Si time_scale > 1, acumula inputs antes de actualizar
-        (procesa patrones más lentos).
+        Ecuación: x(t) = (1 - α) x(t-1) + α tanh(W_in u(t) + W_internal x(t-1) + noise)
+        con α = 1 - exp(-1 / time_scale) para time_scale > 1, o α = 1 para time_scale <= 1.
         
         Args:
             input_vec: Vector de entrada
             noise: Nivel de ruido
             
         Returns:
-            Estado actual (puede no cambiar si está acumulando)
+            Estado actual actualizado
         """
-        # Acumular input para escala temporal
-        self._accumulated_input += input_vec
-        self._accumulation_count += 1
+        input_contribution = np.dot(self.W_in, input_vec)
+        internal_contribution = np.dot(self.W_internal, self.state)
+        noise_contribution = noise * self.rng.standard_normal(self.n_internal) if noise > 0.0 else 0.0
         
-        # Solo actualizar cuando alcanzamos el umbral
-        if self._accumulation_count >= self._update_threshold:
-            avg_input = self._accumulated_input / self._accumulation_count
-            
-            # Ecuación estándar del reservoir
-            input_contribution = np.dot(self.W_in, avg_input)
-            internal_contribution = np.dot(self.W_internal, self.state)
-            noise_contribution = noise * self.rng.standard_normal(self.n_internal)
-            
-            self.state = np.tanh(
-                input_contribution + internal_contribution + noise_contribution
-            )
-            
-            # Reset acumuladores
-            self._accumulated_input = np.zeros(self.n_inputs)
-            self._accumulation_count = 0
+        new_h = np.tanh(input_contribution + internal_contribution + noise_contribution)
+        if self.leak_alpha < 1.0:
+            self.state = (1.0 - self.leak_alpha) * self.state + self.leak_alpha * new_h
+        else:
+            self.state = new_h
         
         return self.state
     
@@ -245,9 +246,13 @@ class RecursiveEchoStateNetwork:
         self.W_macro *= mask
         
         # Escalar al radio espectral macro
-        eigenvalues = np.abs(np.linalg.eigvals(self.W_macro))
-        if eigenvalues.max() > 0:
-            self.W_macro *= macro_spectral_radius / eigenvalues.max()
+        if _UTILS_AVAILABLE:
+            macro_rho = compute_spectral_radius(self.W_macro, method='auto', rng=self.rng)
+        else:
+            eigenvalues = np.abs(np.linalg.eigvals(self.W_macro))
+            macro_rho = float(eigenvalues.max()) if len(eigenvalues) > 0 else 0.0
+        if macro_rho > 0:
+            self.W_macro *= macro_spectral_radius / macro_rho
         
         # Estado macro (salidas de cada micro-reservoir)
         self.macro_state = np.zeros(n_macro_units)
@@ -367,11 +372,14 @@ class RecursiveEchoStateNetwork:
         states = states[washout:]
         outputs_train = outputs[washout:]
         
-        # Regresión Ridge usando np.linalg.solve (más estable que inv)
-        reg = 1e-6
-        A = states.T @ states + reg * np.eye(self.n_total_state)
-        B = states.T @ outputs_train
-        self.W_out = np.linalg.solve(A, B)
+        # Regresión Ridge vía factorización de Cholesky SPD
+        if _UTILS_AVAILABLE:
+            self.W_out = ridge_regression(states, outputs_train, regularization=1e-6)
+        else:
+            reg = 1e-6
+            A = states.T @ states + reg * np.eye(self.n_total_state)
+            B = states.T @ outputs_train
+            self.W_out = np.linalg.solve(A, B)
         
         return self
     

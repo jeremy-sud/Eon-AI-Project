@@ -188,8 +188,9 @@ public:
     int32_t influencedInput = (int32_t)input + entropyQ8;
     influencedInput = constrain(influencedInput, -32768, 32767);
     
-    // 4. Update reservoir with influenced input
-    return this->update((int16_t)influencedInput);
+    // 4. Update reservoir with influenced input (converting Q8.8 -> float)
+    this->update(this->_toFloat((int16_t)influencedInput));
+    return this->_state[0];
   }
   
   /**

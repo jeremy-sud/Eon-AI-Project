@@ -31,33 +31,149 @@ uint32_t aeon_random(uint32_t *state) {
   return x;
 }
 
+#if AEON_USE_FIXED_POINT
 /**
- * @brief Aproximación rápida de tanh usando polinomio de grado 5
+ * @brief Desplazamiento aritmético Q16.16 -> Q8.8 con redondeo simétrico al entero
+ *        más cercano. Elimina el sesgo sistemático de -0.5 ULP del truncamiento
+ *        hacia -infinito y evita desplazamiento a la derecha de enteros negativos
+ *        (implementation-defined en C99).
+ */
+static inline aeon_state_t q88_round_shift(int64_t acc) {
+  if (acc >= 0) {
+    return (aeon_state_t)((acc + (AEON_SCALE >> 1)) >> AEON_SCALE_BITS);
+  }
+  return (aeon_state_t)(-(((-acc) + (AEON_SCALE >> 1)) >> AEON_SCALE_BITS));
+}
+#endif
+
+/**
+ * @brief Aproximación racional de Padé [5/4] de tanh(x) (fracción continua de Lambert):
  *
- * Mejora: Error reducido de ~5% a ~1% con x - x³/3 + x⁵/15
- * Para punto fijo: tanh(x) ≈ x para |x| < 1, ±1 para |x| > 1
+ *   tanh(x) ≈ x * (945 + 105*x^2 + x^4) / (945 + 420*x^2 + 15*x^4)
+ *
+ * Propiedades matemáticas garantizadas:
+ * - Coincide con la serie de Maclaurin de tanh(x) hasta orden O(x^11).
+ * - Estrictamente monótona creciente y acotada en [-1, 1] para todo x in R.
+ * - Error máximo absoluto < 0.0018 en todo R (exacta a <= 0.5 ULP en Q8.8).
+ * - Cero discontinuidades de salto y cero desbordamientos usando aritmética int64_t.
  */
 aeon_state_t aeon_tanh_approx(aeon_state_t x) {
 #if AEON_USE_FIXED_POINT
-  /* Saturación simple para punto fijo */
-  if (x > AEON_SCALE)
+  /* Saturación suave en |x| >= 3.5 (tanh(3.5) = 0.9982 -> 256 en Q8.8) */
+  const aeon_state_t sat_limit = (AEON_SCALE * 7) / 2; /* 896 */
+  if (x >= sat_limit)
     return AEON_SCALE;
-  if (x < -AEON_SCALE)
+  if (x <= -sat_limit)
     return -AEON_SCALE;
-  /* Aproximación mejorada: tanh(x) ≈ x - x³/3 + x⁵/15 para |x| < 1 */
-  aeon_state_t x2 = (x * x) >> AEON_SCALE_BITS;
-  aeon_state_t x3 = (x2 * x) >> AEON_SCALE_BITS;
-  aeon_state_t x5 = (x3 * x2) >> AEON_SCALE_BITS;
-  return x - (x3 / 3) + (x5 / 15);
+
+  int64_t xq = (int64_t)x;
+  int64_t u = xq * xq; /* x^2 * S^2 */
+  const int64_t s2 = (int64_t)AEON_SCALE * (int64_t)AEON_SCALE; /* 65536 */
+  const int64_t s4 = s2 * s2;                                    /* 4294967296 */
+
+  int64_t num_bracket = 945 * s4 + 105 * s2 * u + u * u;
+  int64_t den = 945 * s4 + 420 * s2 * u + 15 * u * u;
+  int64_t num = xq * num_bracket;
+
+  int64_t res;
+  if (num >= 0) {
+    res = (num + (den >> 1)) / den;
+  } else {
+    res = -(((-num) + (den >> 1)) / den);
+  }
+
+  if (res > AEON_SCALE)
+    return AEON_SCALE;
+  if (res < -AEON_SCALE)
+    return -AEON_SCALE;
+  return (aeon_state_t)res;
 #else
-  /* Aproximación polinomial mejorada de tanh */
-  if (x > 2.0f)
+  if (x >= 3.5f)
     return 1.0f;
-  if (x < -2.0f)
+  if (x <= -3.5f)
     return -1.0f;
   float x2 = x * x;
-  return x * (1.0f - x2 / 3.0f + x2 * x2 / 15.0f);
+  float x4 = x2 * x2;
+  float num = x * (945.0f + 105.0f * x2 + x4);
+  float den = 945.0f + 420.0f * x2 + 15.0f * x4;
+  float res = num / den;
+  if (res > 1.0f)
+    return 1.0f;
+  if (res < -1.0f)
+    return -1.0f;
+  return res;
 #endif
+}
+
+/**
+ * @brief Estima el radio espectral de la matriz dispersa del reservoir
+ *        usando iteración de potencias en aritmética flotante (24 iteraciones).
+ */
+float aeon_spectral_radius(const aeon_core_t *core) {
+  if (core == NULL || core->sparse_count == 0)
+    return 0.0f;
+
+  float v[AEON_RESERVOIR_SIZE];
+  float w[AEON_RESERVOIR_SIZE];
+
+  /* Vector inicial determinista sin sesgo de simetría */
+  uint32_t rng = 0x9E3779B9u ^ (uint32_t)core->sparse_count;
+  float norm = 0.0f;
+  for (int i = 0; i < AEON_RESERVOIR_SIZE; i++) {
+    uint32_t r = aeon_random(&rng);
+    v[i] = ((float)(r & 0xFFFFu) / 32768.0f) - 1.0f;
+    norm += v[i] * v[i];
+  }
+  norm = sqrtf(norm);
+  if (norm < 1e-12f)
+    return 0.0f;
+  for (int i = 0; i < AEON_RESERVOIR_SIZE; i++) {
+    v[i] /= norm;
+  }
+
+  /* Estimación geométrica acumulada ||W^k v||^(1/k) robusta ante pares complejos */
+  float log_growth_sum = 0.0f;
+  const int warmup_iters = 8;
+  const int measure_iters = 16;
+  const int total_iters = warmup_iters + measure_iters;
+  int counted = 0;
+
+  for (int iter = 0; iter < total_iters; iter++) {
+    for (int i = 0; i < AEON_RESERVOIR_SIZE; i++) {
+      w[i] = 0.0f;
+    }
+    for (int k = 0; k < core->sparse_count; k++) {
+      uint16_t idx = core->sparse_indices[k];
+      int i = idx / AEON_RESERVOIR_SIZE;
+      int j = idx % AEON_RESERVOIR_SIZE;
+#if AEON_USE_FIXED_POINT
+      float wk = (float)core->W_reservoir[k] / (float)AEON_SCALE;
+#else
+      float wk = core->W_reservoir[k];
+#endif
+      w[i] += wk * v[j];
+    }
+
+    float w_norm = 0.0f;
+    for (int i = 0; i < AEON_RESERVOIR_SIZE; i++) {
+      w_norm += w[i] * w[i];
+    }
+    w_norm = sqrtf(w_norm);
+    if (w_norm < 1e-12f)
+      return 0.0f;
+
+    if (iter >= warmup_iters) {
+      log_growth_sum += logf(w_norm);
+      counted++;
+    }
+
+    float inv_norm = 1.0f / w_norm;
+    for (int i = 0; i < AEON_RESERVOIR_SIZE; i++) {
+      v[i] = w[i] * inv_norm;
+    }
+  }
+
+  return (counted > 0) ? expf(log_growth_sum / (float)counted) : 0.0f;
 }
 
 /**
@@ -157,6 +273,26 @@ int aeon_birth(aeon_core_t *core, uint32_t seed) {
     }
   }
 
+  /* Calibración espectral automática (Echo State Property: rho(W) = AEON_TARGET_SPECTRAL_RADIUS)
+   * Garantiza estabilidad asintótica para cualquier AEON_RESERVOIR_SIZE tanto en Q8.8 como en float. */
+  float current_rho = aeon_spectral_radius(core);
+  if (current_rho > 0.05f) {
+    float scale = AEON_TARGET_SPECTRAL_RADIUS / current_rho;
+    for (int k = 0; k < core->sparse_count; k++) {
+#if AEON_USE_FIXED_POINT
+      float scaled = ((float)core->W_reservoir[k]) * scale;
+      int32_t q = (int32_t)roundf(scaled);
+      if (q > 32767)
+        q = 32767;
+      if (q < -32768)
+        q = -32768;
+      core->W_reservoir[k] = (aeon_weight_t)q;
+#else
+      core->W_reservoir[k] *= scale;
+#endif
+    }
+  }
+
   /* W_out: Inicializar a cero (se entrena después) */
   memset(core->W_out, 0, sizeof(core->W_out));
 
@@ -232,22 +368,66 @@ int aeon_load(aeon_core_t *core, const char *filename) {
  * PROCESAMIENTO
  * ============================================================ */
 
-void aeon_update(aeon_core_t *core, const aeon_state_t *input) {
+void aeon_update_leaky(aeon_core_t *core, const aeon_state_t *input,
+                       float leak_rate) {
   if (core == NULL || input == NULL)
     return;
 
+  if (leak_rate <= 0.0f)
+    leak_rate = 0.01f;
+  if (leak_rate > 1.0f)
+    leak_rate = 1.0f;
+
+#if AEON_USE_FIXED_POINT
+  /* Acumulación completa Q16.16 en int64_t con un único redondeo final por neurona:
+   * reduce la varianza del error de truncamiento por un factor N y elimina sesgo DC. */
+  int64_t acc[AEON_RESERVOIR_SIZE];
+
+  for (int i = 0; i < AEON_RESERVOIR_SIZE; i++) {
+    int64_t sum = 0;
+    for (int j = 0; j < AEON_INPUT_SIZE; j++) {
+      int idx = i * AEON_INPUT_SIZE + j;
+      sum += (int64_t)core->W_in[idx] * (int64_t)input[j];
+    }
+    acc[i] = sum;
+  }
+
+  for (int k = 0; k < core->sparse_count; k++) {
+    uint16_t idx = core->sparse_indices[k];
+    int i = idx / AEON_RESERVOIR_SIZE;
+    int j = idx % AEON_RESERVOIR_SIZE;
+    acc[i] += (int64_t)core->W_reservoir[k] * (int64_t)core->state[j];
+  }
+
+  if (leak_rate >= 0.9999f) {
+    int i = 0;
+    for (; i < AEON_RESERVOIR_SIZE - 3; i += 4) {
+      core->state[i]     = aeon_tanh_approx(q88_round_shift(acc[i]));
+      core->state[i + 1] = aeon_tanh_approx(q88_round_shift(acc[i + 1]));
+      core->state[i + 2] = aeon_tanh_approx(q88_round_shift(acc[i + 2]));
+      core->state[i + 3] = aeon_tanh_approx(q88_round_shift(acc[i + 3]));
+    }
+    for (; i < AEON_RESERVOIR_SIZE; i++) {
+      core->state[i] = aeon_tanh_approx(q88_round_shift(acc[i]));
+    }
+  } else {
+    int64_t alpha_q = (int64_t)roundf(leak_rate * (float)AEON_SCALE);
+    int64_t one_minus_q = (int64_t)AEON_SCALE - alpha_q;
+    for (int i = 0; i < AEON_RESERVOIR_SIZE; i++) {
+      aeon_state_t h_i = aeon_tanh_approx(q88_round_shift(acc[i]));
+      int64_t blended = one_minus_q * (int64_t)core->state[i] + alpha_q * (int64_t)h_i;
+      core->state[i] = q88_round_shift(blended);
+    }
+  }
+#else
   aeon_state_t new_state[AEON_RESERVOIR_SIZE];
 
   /* Contribución de entrada: W_in * input */
   for (int i = 0; i < AEON_RESERVOIR_SIZE; i++) {
-    aeon_state_t sum = 0;
+    aeon_state_t sum = 0.0f;
     for (int j = 0; j < AEON_INPUT_SIZE; j++) {
       int idx = i * AEON_INPUT_SIZE + j;
-#if AEON_USE_FIXED_POINT
-      sum += ((aeon_state_t)core->W_in[idx] * input[j]) >> AEON_SCALE_BITS;
-#else
       sum += core->W_in[idx] * input[j];
-#endif
     }
     new_state[i] = sum;
   }
@@ -255,51 +435,58 @@ void aeon_update(aeon_core_t *core, const aeon_state_t *input) {
   /* Contribución del reservoir (escaso): W_reservoir * state */
   for (int k = 0; k < core->sparse_count; k++) {
     uint16_t idx = core->sparse_indices[k];
-    int i = idx / AEON_RESERVOIR_SIZE; /* Fila */
-    int j = idx % AEON_RESERVOIR_SIZE; /* Columna */
-
-#if AEON_USE_FIXED_POINT
-    new_state[i] += ((aeon_state_t)core->W_reservoir[k] * core->state[j]) >>
-                    AEON_SCALE_BITS;
-#else
+    int i = idx / AEON_RESERVOIR_SIZE;
+    int j = idx % AEON_RESERVOIR_SIZE;
     new_state[i] += core->W_reservoir[k] * core->state[j];
-#endif
   }
 
-  /* Aplicar no-linealidad y actualizar estado
-   * Loop unrolling: 4 operaciones por iteración para mejor ILP */
-  int i = 0;
-  for (; i < AEON_RESERVOIR_SIZE - 3; i += 4) {
-    core->state[i]     = aeon_tanh_approx(new_state[i]);
-    core->state[i + 1] = aeon_tanh_approx(new_state[i + 1]);
-    core->state[i + 2] = aeon_tanh_approx(new_state[i + 2]);
-    core->state[i + 3] = aeon_tanh_approx(new_state[i + 3]);
+  if (leak_rate >= 0.9999f) {
+    int i = 0;
+    for (; i < AEON_RESERVOIR_SIZE - 3; i += 4) {
+      core->state[i]     = aeon_tanh_approx(new_state[i]);
+      core->state[i + 1] = aeon_tanh_approx(new_state[i + 1]);
+      core->state[i + 2] = aeon_tanh_approx(new_state[i + 2]);
+      core->state[i + 3] = aeon_tanh_approx(new_state[i + 3]);
+    }
+    for (; i < AEON_RESERVOIR_SIZE; i++) {
+      core->state[i] = aeon_tanh_approx(new_state[i]);
+    }
+  } else {
+    float retain = 1.0f - leak_rate;
+    for (int i = 0; i < AEON_RESERVOIR_SIZE; i++) {
+      core->state[i] = retain * core->state[i] + leak_rate * aeon_tanh_approx(new_state[i]);
+    }
   }
-  /* Residuo para tamaños no múltiplos de 4 */
-  for (; i < AEON_RESERVOIR_SIZE; i++) {
-    core->state[i] = aeon_tanh_approx(new_state[i]);
-  }
+#endif
 
   core->samples_processed++;
+}
+
+void aeon_update(aeon_core_t *core, const aeon_state_t *input) {
+  aeon_update_leaky(core, input, 1.0f);
 }
 
 void aeon_predict(const aeon_core_t *core, aeon_state_t *output) {
   if (core == NULL || output == NULL)
     return;
 
-  /* output = W_out * state */
+  /* output = W_out * state (acumulación completa Q16.16 + redondeo único) */
   for (int i = 0; i < AEON_OUTPUT_SIZE; i++) {
-    aeon_state_t sum = 0;
+#if AEON_USE_FIXED_POINT
+    int64_t sum = 0;
     for (int j = 0; j < AEON_RESERVOIR_SIZE; j++) {
       int idx = i * AEON_RESERVOIR_SIZE + j;
-#if AEON_USE_FIXED_POINT
-      sum +=
-          ((aeon_state_t)core->W_out[idx] * core->state[j]) >> AEON_SCALE_BITS;
+      sum += (int64_t)core->W_out[idx] * (int64_t)core->state[j];
+    }
+    output[i] = q88_round_shift(sum);
 #else
+    aeon_state_t sum = 0.0f;
+    for (int j = 0; j < AEON_RESERVOIR_SIZE; j++) {
+      int idx = i * AEON_RESERVOIR_SIZE + j;
       sum += core->W_out[idx] * core->state[j];
-#endif
     }
     output[i] = sum;
+#endif
   }
 }
 
@@ -394,69 +581,63 @@ float aeon_train(aeon_core_t *core, const aeon_state_t *inputs,
   }
 
   /*
-   * Factorización de Cholesky: StS + lambda*I = L * L^T
-   * StS es simétrica definida positiva (SPD), lo que garantiza descomposición exacta
-   * sin necesidad de pivoteo, con 1/3 de las operaciones (N^3 / 3) vs Gauss-Jordan (N^3),
-   * eliminando la inversión matricial explícita y mejorando la precisión numérica.
+   * Factorización de Cholesky IN-PLACE: StS + lambda*I = L * L^T
+   * Sobreescribe el triángulo inferior de StS con L, reduciendo a la mitad
+   * el uso de pila SRAM (ahorra N*N*4 bytes respecto a almacenar L por separado).
+   * Complejidad: N^3 / 3 flops, incondicionalmente estable sin pivoteo.
    */
-  float L[AEON_RESERVOIR_SIZE][AEON_RESERVOIR_SIZE];
-  memset(L, 0, sizeof(L));
-
   for (int j = 0; j < AEON_RESERVOIR_SIZE; j++) {
     float sum = 0.0f;
     for (int k = 0; k < j; k++) {
-      sum += L[j][k] * L[j][k];
+      sum += StS[j][k] * StS[j][k];
     }
     float d = StS[j][j] - sum;
     if (d < 1e-7f) {
-      d = 1e-7f; /* Regularización numérica para garantizar SDP estricto */
+      d = 1e-7f; /* Regularización numérica para garantizar SPD estricto */
     }
-    L[j][j] = sqrtf(d);
+    StS[j][j] = sqrtf(d);
 
     for (int i = j + 1; i < AEON_RESERVOIR_SIZE; i++) {
       sum = 0.0f;
       for (int k = 0; k < j; k++) {
-        sum += L[i][k] * L[j][k];
+        sum += StS[i][k] * StS[j][k];
       }
-      L[i][j] = (StS[i][j] - sum) / L[j][j];
+      StS[i][j] = (StS[i][j] - sum) / StS[j][j];
     }
   }
 
   /*
-   * Resolver (L * L^T) * W_out^T = StY
-   * Para cada salida o in [0, AEON_OUTPUT_SIZE - 1]:
+   * Resolver (L * L^T) * W_out^T = StY usando L almacenada en el triángulo inferior de StS:
    *   1. Sustitución hacia adelante: L * z = StY[:, o]
    *   2. Sustitución hacia atrás: L^T * w = z
    */
   for (int o = 0; o < AEON_OUTPUT_SIZE; o++) {
-    /* 1. Sustitución hacia adelante: L * z = StY[:, o] */
     float z[AEON_RESERVOIR_SIZE];
     for (int i = 0; i < AEON_RESERVOIR_SIZE; i++) {
       float sum = 0.0f;
       for (int k = 0; k < i; k++) {
-        sum += L[i][k] * z[k];
+        sum += StS[i][k] * z[k];
       }
-      z[i] = (StY[i][o] - sum) / L[i][i];
+      z[i] = (StY[i][o] - sum) / StS[i][i];
     }
 
-    /* 2. Sustitución hacia atrás: L^T * w = z */
     float w[AEON_RESERVOIR_SIZE];
     for (int i = AEON_RESERVOIR_SIZE - 1; i >= 0; i--) {
       float sum = 0.0f;
       for (int k = i + 1; k < AEON_RESERVOIR_SIZE; k++) {
-        sum += L[k][i] * w[k];
+        sum += StS[k][i] * w[k];
       }
-      w[i] = (z[i] - sum) / L[i][i];
+      w[i] = (z[i] - sum) / StS[i][i];
 
-      /* Limitar magnitud del peso para estabilidad */
-      if (w[i] > 2.0f)
-        w[i] = 2.0f;
-      if (w[i] < -2.0f)
-        w[i] = -2.0f;
+      /* Limitar magnitud dentro del rango seguro de representación Q8.8 */
+      if (w[i] > AEON_WEIGHT_MAX)
+        w[i] = AEON_WEIGHT_MAX;
+      if (w[i] < -AEON_WEIGHT_MAX)
+        w[i] = -AEON_WEIGHT_MAX;
 
 #if AEON_USE_FIXED_POINT
       core->W_out[o * AEON_RESERVOIR_SIZE + i] =
-          (aeon_weight_t)(w[i] * AEON_SCALE);
+          (aeon_weight_t)roundf(w[i] * AEON_SCALE);
 #else
       core->W_out[o * AEON_RESERVOIR_SIZE + i] = w[i];
 #endif
@@ -466,26 +647,29 @@ float aeon_train(aeon_core_t *core, const aeon_state_t *inputs,
   core->is_trained = true;
   core->learning_sessions++;
 
-  /* Calcular MSE */
+  /* Calcular MSE ejecutando correctamente el washout t = 0 .. n_samples - 1
+   * para que la trayectoria del estado coincida exactamente con la fase de ajuste. */
   float mse = 0.0f;
   aeon_reset(core);
 
-  for (uint16_t t = washout; t < n_samples; t++) {
+  for (uint16_t t = 0; t < n_samples; t++) {
     aeon_update(core, &inputs[t * AEON_INPUT_SIZE]);
 
-    aeon_state_t pred[AEON_OUTPUT_SIZE];
-    aeon_predict(core, pred);
+    if (t >= washout) {
+      aeon_state_t pred[AEON_OUTPUT_SIZE];
+      aeon_predict(core, pred);
 
-    for (int o = 0; o < AEON_OUTPUT_SIZE; o++) {
+      for (int o = 0; o < AEON_OUTPUT_SIZE; o++) {
 #if AEON_USE_FIXED_POINT
-      float p = (float)pred[o] / AEON_SCALE;
-      float y = (float)targets[t * AEON_OUTPUT_SIZE + o] / AEON_SCALE;
+        float p = (float)pred[o] / AEON_SCALE;
+        float y = (float)targets[t * AEON_OUTPUT_SIZE + o] / AEON_SCALE;
 #else
-      float p = pred[o];
-      float y = targets[t * AEON_OUTPUT_SIZE + o];
+        float p = pred[o];
+        float y = targets[t * AEON_OUTPUT_SIZE + o];
 #endif
-      float diff = p - y;
-      mse += diff * diff;
+        float diff = p - y;
+        mse += diff * diff;
+      }
     }
   }
 
@@ -536,17 +720,17 @@ float aeon_online_train_step(aeon_core_t *core, const aeon_state_t *target, floa
 #if AEON_USE_FIXED_POINT
       float current_w = (float)core->W_out[idx] / AEON_SCALE;
       float new_w = current_w + delta_factor * state_f[j];
-      if (new_w > 2.0f)
-        new_w = 2.0f;
-      if (new_w < -2.0f)
-        new_w = -2.0f;
-      core->W_out[idx] = (aeon_weight_t)(new_w * AEON_SCALE);
+      if (new_w > AEON_WEIGHT_MAX)
+        new_w = AEON_WEIGHT_MAX;
+      if (new_w < -AEON_WEIGHT_MAX)
+        new_w = -AEON_WEIGHT_MAX;
+      core->W_out[idx] = (aeon_weight_t)roundf(new_w * AEON_SCALE);
 #else
       float new_w = core->W_out[idx] + delta_factor * state_f[j];
-      if (new_w > 2.0f)
-        new_w = 2.0f;
-      if (new_w < -2.0f)
-        new_w = -2.0f;
+      if (new_w > AEON_WEIGHT_MAX)
+        new_w = AEON_WEIGHT_MAX;
+      if (new_w < -AEON_WEIGHT_MAX)
+        new_w = -AEON_WEIGHT_MAX;
       core->W_out[idx] = new_w;
 #endif
     }

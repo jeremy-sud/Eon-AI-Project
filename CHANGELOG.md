@@ -2,6 +2,34 @@
 
 Todos los cambios notables del Proyecto Eón.
 
+## [2.5.0] - 2026-12-27
+
+### 🧮 Mejoras Matemáticas Profundas en el Núcleo (Python, C, JS y Arduino/ESP32)
+
+#### Álgebra Lineal, Estabilidad Dinámica y Memoria (`phase1-foundations/python`)
+- **Iteración de Arnoldi en Subespacios de Krylov (`utils/matrix_init.py`)**: Reemplaza *Power Iteration* real simple para matrices no simétricas (evitando oscilaciones ante eigenvalores complejos conjugados), añade cota superior espectral $O(N^2)$ de Gershgorin/Schur (`spectral_radius_upper_bound`), radio espectral efectivo para neuronas *leaky* (`compute_effective_spectral_radius`, Jaeger et al. 2007) y selección automática de regularización Tikhonov vía **GCV-SVD** (`select_optimal_ridge_lambda`, Golub-Heath-Wahba 1979).
+- **Exponente Máximo y Espectro de Lyapunov Exactos (`esn/stability_guard.py`)**: Corrige la suma telescópica previa mediante propagación exacta en espacio tangente de Benettin y algoritmo ortonormal QR (`update_jacobian_lyapunov`, `compute_lyapunov_spectrum`) sobre el Jacobiano real $J(t) = (1-\alpha)I + \alpha\operatorname{diag}(1-\tanh^2(a(t)))W$.
+- **Capacidad de Memoria Insesgada y FFT Wiener-Khinchin (`esn/memory_tuner.py`)**: `compute_memory_capacity()` resuelve todos los retardos simultáneamente con una única factorización Cholesky, evalúa $r^2$ fuera de muestra (train/test) con piso estadístico de Dambre et al. (2012) y usa autocorrelación FFT $O(N\log N)$ con interpolación sub-muestra de $\tau_{\text{corr}}$.
+- **U-D RLS Anti-Windup e Integración en `StreamingESN` (`learning/ud_rls.py`, `esn/streaming_esn.py`)**: Vectorización NumPy del paso Bierman-Thornton, acotamiento $[d_{\min}, d_{\max}]$ anti-windup e integración por defecto en `StreamingESN` (MSE `0.000018` en Mackey-Glass, 19× mejor que ESN batch).
+- **Plasticidad Sináptica e Intrínseca (`plasticity/hebbian.py`, `tzimtzum.py`, `hebbian_tzimtzum.py`)**: Corrección del bug de STDP nulo con trazas de elegibilidad exponenciales (Bi & Poo 1998), adición de **Intrinsic Plasticity** por divergencia KL (Schrauwen et al. 2008, MSE `0.000181`, 1.9× mejora), estabilización homeostática Hebbiana e inferencia determinista sin deriva de pesos durante `predict()`.
+- **Cuantización Simétrica con Cero Exacto, Recorte ACIQ y Escalas por Tier (`quantization/quantizer.py`, `adaptive_quantizer.py`)**: Preservación exacta de ceros (`0 -> 0`), búsqueda MSE-óptima de umbral de recorte (ACIQ), escala óptima $L_1$ sobre pesos no nulos en 1-bit, recalibración espectral ESP y escalas compartidas por nivel de bits. **8-bit sube de 52.9% a 96.1% de retención (`MSE 0.000376`) y 4-bit reduce su MSE 410× (`0.6917 -> 0.001687`)**.
+- **Anomalías Causales y Filtro Kalman Joseph + RTS (`core/anomaly_detector.py`, `core/alchemy.py`, `esn/recursive_esn.py`)**: Eliminación del reinicio de estado por muestra y protección contra *anomaly poisoning* en `AnomalyDetector`; actualización Joseph, inicialización sin sesgo DC, suavizador retrospectivo **Rauch-Tung-Striebel (RTS)** fase cero y pronóstico multi-paso real en `AlchemicalPipeline.rubedo()`; escalas continuas *leaky* y Cholesky en `RecursiveEchoStateNetwork`.
+
+#### Núcleo C Ultraligero (`phase2-core/libAeon`)
+- **Padé [5/4] Racional para `tanh`**: Sustituye la aproximación de Taylor rota (discontinuidad de salto 31% en Q8.8 y overshoot $>1.0$ en float) por el aproximante racional Padé [5/4] con intermedios `int64_t` (error máx. `0.002225`, $\approx 0.57\text{ ULP}$).
+- **Acumulación Q16.16 con Redondeo Simétrico Único y Cholesky *in-place***: Reduce el MSE en Q8.8 de `0.011926` a **`0.003529` (3.38× menos error)** igualando a float32 (`0.003804`), reduce a la mitad la pila SRAM de `aeon_train()`, añade calibración espectral automática $\rho(W) \approx 0.90$, `aeon_update_leaky()` y corrige el washout en el cálculo de MSE.
+- **Actualización de Archivos Antiguos (dic. 2025)**: Sincronizado el hash SHA-256 de `GENESIS.json` en `CMakeLists.txt`, ampliada la suite C (`tests/test_core.c`, `test_aeon.c`) y corregidos `find_seed.c` y `benchmark_energy.c`.
+
+#### JavaScript, Arduino/ESP32, IoT y Protocolo 1-Bit C (Archivos Antiguos Actualizados)
+- **`phase3-integration/aeon.js` y `web/static/js/aeon.js`**: Factorización Cholesky *in-place* en `Float64`, Padé [5/4], Xorshift32, calibración espectral exacta, NLMS online y suite `npm test` real (`phase3-integration/test_aeon.js`).
+- **`phase4-hardware/arduino/Aeon.h`, `Aeon.cpp`, `esp32/AeonESP32.h`**: Corregida atenuación de 4× (`Q1.6` vs `>> 8`), Cholesky *in-place*, Padé [5/4] en Q8.8, NLMS online, corrección de `memoryUsage()` y error de compilación en `AeonESP32.h`.
+- **`phase5-applications/` y `phase6-collective/src/`**: Corregido `temperature_predictor.py`, `bio_monitor.c`, `voice_kws.c`, y añadidos `compute_optimal_1bit_scale` + empaquetamiento MSB-first (`quantize_1bit_msb`) compatible bit a bit con `protocol_1bit.py`.
+
+### 📚 Documentación y Gobernanza IA
+- **Nuevo [`AGENTS.md`](AGENTS.md)**: Guía formal de reglas, invariantes matemáticos, estándares multiplataforma y flujo de verificación para agentes IA.
+- **Corrección de Unidades Físicas ($1000\times$)**: Corregida la confusión entre $\text{mJ}$ y $\mu\text{J}$ en `docs/MATHEMATICS.md`, `docs/benchmarks.md` y `docs/ROADMAP.md` ($50\,\text{mW}\times 32.5\,\mu\text{s} = 1.625\,\mu\text{J}$).
+- **Suite de Pruebas**: Añadidos 18 tests matemáticos de regresión en `test_mathematical_upgrades.py` (**740 tests Python pasando**, 7 tests C `test_core`, 7 tests C `test_aeon` Q8.8/Float32, CMake/CTest y suite Node.js `npm test`).
+
 ## [2.4.1] - 2026-06-13
 
 ### 🌙 Persistencia del Ciclo de Vida en AeonBirth

@@ -11,42 +11,44 @@
  */
 
 #include "../../phase2-core/libAeon/libAeon.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-// Adjust Core for Multi-Input
-// Note: libAeon default typically single input. We need config.
-// But libAeon.h defines macros via AEON_INPUT_SIZE
-// We must redefine AEON_INPUT_SIZE BEFORE including libAeon...
-// BUT libAeon.c is compiled separately or linked.
-// Ideally we recompile libAeon with -DAEON_INPUT_SIZE=4.
-// For this prototype, we'll manually handle the input array size
-// or assume we rebuild for this app. We'll use a local include hack if needed
-// or just modify the make command to define it.
-
-// Let's assume we compile with -DAEON_INPUT_SIZE=4
+/* Compilar con -DAEON_INPUT_SIZE=4 */
 
 #define TRAIN_SAMPLES 1000
 #define THRESHOLD 0.7f
 
-// Helper for Q8.8 fixed point
-#ifndef AEON_SCALE
-#define AEON_SCALE 256.0f
+static inline aeon_state_t aeon_float_to_state(float f) {
+#if AEON_USE_FIXED_POINT
+  return (aeon_state_t)roundf(f * (float)AEON_SCALE);
+#else
+  return f;
 #endif
-int16_t aeon_float_to_fixed(float f) { return (int16_t)(f * AEON_SCALE); }
-float aeon_fixed_to_float(int16_t i) { return (float)i / AEON_SCALE; }
+}
 
-int main() {
+static inline float aeon_state_to_float(aeon_state_t s) {
+#if AEON_USE_FIXED_POINT
+  return (float)s / (float)AEON_SCALE;
+#else
+  return s;
+#endif
+}
+
+int main(void) {
   aeon_core_t core;
-  aeon_birth(&core, 123); // Seed
+  aeon_birth(&core, 123);
 
-  // Arrays for training
-  // We need heap for this amount of training data maybe?
-  // 1000 samples * 4 inputs * 2 bytes = 8KB. Might blow stack on small device.
-  // For PC sim, malloc is fine.
   aeon_state_t *inputs = malloc(TRAIN_SAMPLES * 4 * sizeof(aeon_state_t));
   aeon_state_t *targets = malloc(TRAIN_SAMPLES * 1 * sizeof(aeon_state_t));
+  if (inputs == NULL || targets == NULL) {
+    fprintf(stderr, "Allocation failure.\n");
+    free(inputs);
+    free(targets);
+    return 1;
+  }
 
   float b1, b2, b3, b4;
   int target_in;
@@ -55,8 +57,12 @@ int main() {
   int sample_idx = 0;
   int test_mode = 0;
 
-  // Skip header
-  fgets(line, sizeof(line), stdin);
+  /* Skip header if present */
+  if (fgets(line, sizeof(line), stdin) == NULL) {
+    free(inputs);
+    free(targets);
+    return 0;
+  }
 
   printf("EON VOICE KWS STARTED\n");
   printf("Status: RECORDING/TRAINING (%d samples)...\n", TRAIN_SAMPLES);
@@ -66,42 +72,36 @@ int main() {
       continue;
 
     aeon_state_t in_vec[4];
-    in_vec[0] = aeon_float_to_fixed(b1);
-    in_vec[1] = aeon_float_to_fixed(b2);
-    in_vec[2] = aeon_float_to_fixed(b3);
-    in_vec[3] = aeon_float_to_fixed(b4);
+    in_vec[0] = aeon_float_to_state(b1);
+    in_vec[1] = aeon_float_to_state(b2);
+    in_vec[2] = aeon_float_to_state(b3);
+    in_vec[3] = aeon_float_to_state(b4);
 
-    aeon_state_t tgt_val = aeon_float_to_fixed((float)target_in);
+    aeon_state_t tgt_val = aeon_float_to_state((float)target_in);
 
     if (!test_mode) {
-      // Collecting Training Data
       memcpy(&inputs[sample_idx * 4], in_vec, 4 * sizeof(aeon_state_t));
       targets[sample_idx] = tgt_val;
       sample_idx++;
 
       if (sample_idx >= TRAIN_SAMPLES) {
-        // Train
         printf("Status: TRAINING... ");
-
-        // Note: aeon_train expects contiguous arrays.
-        // Our inputs are flat (N * 4).
-
-        aeon_train(&core, inputs, targets, TRAIN_SAMPLES, 50);
-        printf("DONE.\nStatus: LISTENING...\n");
+        float mse = aeon_train(&core, inputs, targets, TRAIN_SAMPLES, 50);
+        printf("DONE (MSE=%.5f).\nStatus: LISTENING...\n", mse);
         test_mode = 1;
 
-        // Cleanup
         free(inputs);
         free(targets);
+        inputs = NULL;
+        targets = NULL;
       }
     } else {
-      // Inference
       aeon_update(&core, in_vec);
 
       aeon_state_t out[1];
       aeon_predict(&core, out);
 
-      float prob = aeon_fixed_to_float(out[0]);
+      float prob = aeon_state_to_float(out[0]);
 
       if (prob > THRESHOLD) {
         printf("DETECTED: EON (Conf: %.2f) at sample %d\n", prob, sample_idx);
@@ -110,5 +110,7 @@ int main() {
     }
   }
 
+  free(inputs);
+  free(targets);
   return 0;
 }

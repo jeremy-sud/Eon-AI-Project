@@ -11,16 +11,9 @@ Uso:
 (c) 2024 SenseLab - Build with Sense
 """
 
-import sys
-import os
 import json
 import time
 from datetime import datetime
-from pathlib import Path
-
-# Añadir path del proyecto
-PROJECT_ROOT = Path(__file__).parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "phase1-foundations" / "python"))
 
 from esn.esn import EchoStateNetwork
 import numpy as np
@@ -73,15 +66,16 @@ class TemperaturePredictor:
         # Entrenar
         self.esn.fit(X, Y, washout=washout)
         
-        # Calcular errores de predicción para calibrar anomalías
+        # Calcular errores de predicción post-washout para calibrar anomalías
+        self.esn.reset()
         predictions = self.esn.predict(X)
-        errors = np.abs(predictions.flatten() - Y.flatten())
-        self.error_mean = np.mean(errors)
-        self.error_std = np.std(errors) or 1
+        errors = np.abs(predictions[washout:].flatten() - Y[washout:].flatten())
+        self.error_mean = float(np.mean(errors))
+        self.error_std = float(np.std(errors)) or 1e-6
         
         self.is_trained = True
         
-        mse = np.mean(errors ** 2)
+        mse = float(np.mean(errors ** 2))
         return mse
     
     def predict_next(self, current_temp: float) -> dict:
@@ -171,32 +165,37 @@ class AnomalyDetector:
         self.threshold = threshold
         self.history = []
         self.errors = []
+        self._last_prediction = None
         self.is_trained = False
         
     def train(self, normal_data: np.ndarray):
         """Entrena con datos que representan comportamiento normal."""
         # Normalizar
-        self.data_mean = np.mean(normal_data)
-        self.data_std = np.std(normal_data) or 1
+        self.data_mean = float(np.mean(normal_data))
+        self.data_std = float(np.std(normal_data)) or 1.0
         normalized = (normal_data - self.data_mean) / self.data_std
         
         # Entrenar para predecir siguiente valor
         X = normalized[:-1].reshape(-1, 1)
         Y = normalized[1:].reshape(-1, 1)
+        washout = min(50, len(X) // 4)
         
-        self.esn.fit(X, Y, washout=min(50, len(X) // 4))
+        self.esn.fit(X, Y, washout=washout)
         
-        # Calibrar errores normales
+        # Calibrar errores normales post-washout manteniendo estado continuo
+        self.esn.reset()
         predictions = self.esn.predict(X)
-        self.normal_errors = np.abs(predictions.flatten() - Y.flatten())
-        self.error_baseline = np.mean(self.normal_errors)
-        self.error_scale = np.std(self.normal_errors) or 1
+        self.normal_errors = np.abs(predictions[washout:].flatten() - Y[washout:].flatten())
+        self.error_baseline = float(np.mean(self.normal_errors))
+        self.error_scale = float(np.std(self.normal_errors)) or 1e-6
+        self._last_prediction = float(self.esn.predict(np.array([[normalized[-1]]]))[0, 0])
         
         self.is_trained = True
         
     def check(self, value: float) -> dict:
         """
-        Verifica si un valor es anómalo.
+        Verifica si un valor es anómalo comparándolo contra la predicción causal
+        del paso anterior (sin destruir el estado recurrente del ESN).
         
         Returns:
             dict con is_anomaly, severity, details
@@ -207,12 +206,13 @@ class AnomalyDetector:
         # Normalizar
         normalized = (value - self.data_mean) / self.data_std
         
-        # Predecir
-        self.esn.update(np.array([[normalized]]))
-        pred = self.esn.predict(np.array([[normalized]]))[0, 0]
+        # Comparar valor actual con la predicción previa y avanzar el ESN un paso
+        next_pred = float(self.esn.predict(np.array([[normalized]]))[0, 0])
+        pred_for_current = self._last_prediction if self._last_prediction is not None else next_pred
+        self._last_prediction = next_pred
         
         # Calcular error
-        error = abs(normalized - pred)
+        error = abs(normalized - pred_for_current)
         severity = (error - self.error_baseline) / self.error_scale
         
         is_anomaly = severity > self.threshold

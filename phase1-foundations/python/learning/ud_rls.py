@@ -35,7 +35,9 @@ class UDFactorizedRLS:
         n_features: int,
         n_outputs: int = 1,
         forgetting_factor: float = 0.995,
-        initial_p_diag: float = 1000.0
+        initial_p_diag: float = 1000.0,
+        d_min: float = 1e-12,
+        d_max: float = 1e6
     ):
         """
         Args:
@@ -43,13 +45,20 @@ class UDFactorizedRLS:
             n_outputs: Dimensión del vector objetivo y(t)
             forgetting_factor: Factor de olvido beta in (0, 1] (típico 0.98 - 0.999)
             initial_p_diag: Varianza a priori inicial (1 / lambda_ridge)
+            d_min: Cota inferior estrictamente positiva para D_j (garantía SPD)
+            d_max: Cota superior para D_j (protección anti-windup con baja excitación)
         """
         if not 0.0 < forgetting_factor <= 1.0:
             raise ValueError(f"forgetting_factor debe estar en (0, 1], recibido {forgetting_factor}")
+        if d_min <= 0.0 or d_max <= d_min:
+            raise ValueError("Se requiere 0 < d_min < d_max")
             
         self.n_features = n_features
         self.n_outputs = n_outputs
         self.beta = forgetting_factor
+        self.initial_p_diag = initial_p_diag
+        self.d_min = d_min
+        self.d_max = d_max
         
         # Pesos entrenables: shape (n_outputs, n_features)
         self.W_out = np.zeros((n_outputs, n_features), dtype=np.float64)
@@ -62,6 +71,14 @@ class UDFactorizedRLS:
         
         self.step_count: int = 0
         self.total_squared_error: float = 0.0
+
+    def reset(self, initial_p_diag: Optional[float] = None) -> None:
+        """Reinicia factores U, D y contadores (conservando dimensiones)."""
+        p0 = self.initial_p_diag if initial_p_diag is None else initial_p_diag
+        self.U = np.eye(self.n_features, dtype=np.float64)
+        self.D = np.full(self.n_features, p0, dtype=np.float64)
+        self.step_count = 0
+        self.total_squared_error = 0.0
 
     def predict(self, z: np.ndarray) -> np.ndarray:
         """
@@ -80,7 +97,9 @@ class UDFactorizedRLS:
 
     def update(self, z: np.ndarray, y_target: Union[float, np.ndarray]) -> Tuple[np.ndarray, np.ndarray]:
         """
-        Paso de actualización online U-D Bierman para una nueva muestra (z, y_target).
+        Paso de actualización online U-D Bierman-Thornton vectorizado para (z, y_target).
+        Incluye acotamiento anti-windup sobre D_j para estabilidad infinita bajo
+        baja excitación persistente en sensores edge.
         
         Args:
             z: Vector de entrada / estado del reservoir (n_features,)
@@ -101,13 +120,16 @@ class UDFactorizedRLS:
         y_pred = self.W_out @ z_vec
         error = y_vec - y_pred
         
-        # 2. Algoritmo U-D Bierman-Thornton
+        # 2. Algoritmo U-D Bierman-Thornton (bucle interno vectorizado en NumPy)
         M = self.n_features
         f = self.U.T @ z_vec   # f = U^T @ z
         v = self.D * f         # v = D * f
         alpha = self.beta
         
         b = np.zeros(M, dtype=np.float64)
+        U = self.U
+        D = self.D
+        inv_beta = 1.0 / self.beta
         
         for j in range(M):
             f_j = f[j]
@@ -115,15 +137,19 @@ class UDFactorizedRLS:
             alpha_prev = alpha
             alpha = alpha_prev + f_j * v_j
             
-            # Actualización del elemento diagonal D_j garantizada > 0
-            self.D[j] = (self.D[j] * alpha_prev) / (self.beta * alpha)
+            # Actualización del elemento diagonal D_j garantizada en [d_min, d_max]
+            d_new = (D[j] * alpha_prev * inv_beta) / alpha
+            if d_new < self.d_min:
+                d_new = self.d_min
+            elif d_new > self.d_max:
+                d_new = self.d_max
+            D[j] = d_new
             
-            lambda_j = -f_j / alpha_prev
-            
-            for i in range(j):
-                u_ij = self.U[i, j]
-                self.U[i, j] = u_ij + lambda_j * b[i]
-                b[i] = b[i] + u_ij * v_j
+            if j > 0:
+                lambda_j = -f_j / alpha_prev
+                u_col = U[:j, j].copy()
+                U[:j, j] = u_col + lambda_j * b[:j]
+                b[:j] += u_col * v_j
                 
             b[j] = v_j
             

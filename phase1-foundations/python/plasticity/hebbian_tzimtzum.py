@@ -128,6 +128,7 @@ class HebbianTzimtzumESN(HebbianESN):
         # Historial
         self._pruning_history: List[Dict] = []
         self._step_count = 0
+        self._last_pruned_count = 0
         
         # Inicializar métricas
         self._update_tzimtzum_metrics()
@@ -146,16 +147,27 @@ class HebbianTzimtzumESN(HebbianESN):
         Además del update Hebbiano normal, rastrea qué conexiones
         están siendo fortalecidas para informar decisiones de poda.
         """
+        if self.plasticity_type == 'intrinsic':
+            self._intrinsic_plasticity_update(self._last_pre_activation, new_state)
+            self._adaptation_count += 1
+            self._step_count += 1
+            if (self.tzimtzum_config.dark_night_interval > 0 and
+                self._step_count % self.tzimtzum_config.dark_night_interval == 0):
+                self.full_tzimtzum_cycle()
+            return
+
         # Obtener delta antes de aplicar
         if self.plasticity_type == 'hebbian':
             delta_w = self._hebbian_update(self._prev_state, new_state)
         elif self.plasticity_type == 'stdp':
             delta_w = self._stdp_update(
                 self._prev_state, new_state,
-                self._prev_state, self.state
+                self._prev_prev_state, self._prev_state
             )
         elif self.plasticity_type == 'anti_hebbian':
             delta_w = self._anti_hebbian_update(self._prev_state, new_state)
+        elif self.plasticity_type in ('oja', 'normalized_hebbian'):
+            delta_w = self._oja_update(self._prev_state, new_state)
         else:
             return
         
@@ -170,11 +182,12 @@ class HebbianTzimtzumESN(HebbianESN):
             (1 - alpha) * np.abs(delta_w)
         )
         
-        # Mantener estabilidad
-        self._normalize_spectral_radius()
-        
         self._adaptation_count += 1
         self._step_count += 1
+
+        # Normalización espectral periódica (evita costo O(N^2) en cada paso)
+        if self._adaptation_count % 10 == 0 or self._adaptation_count == 1:
+            self._normalize_spectral_radius()
         
         # Auto-poda si está configurado
         if (self.tzimtzum_config.dark_night_interval > 0 and
@@ -281,9 +294,11 @@ class HebbianTzimtzumESN(HebbianESN):
                 i, j = prune_indices[idx]
                 prune_mask[i, j] = True
         
+        pre_hebbian_total = float(np.sum(self._hebbian_contribution))
         self.W_reservoir[prune_mask] = 0
         self._connection_mask = (self.W_reservoir != 0)
         self._hebbian_contribution[prune_mask] = 0
+        post_hebbian_total = float(np.sum(self._hebbian_contribution))
         
         # Renormalizar
         self._normalize_spectral_radius()
@@ -292,6 +307,7 @@ class HebbianTzimtzumESN(HebbianESN):
         memory_saved = (pre_count - post_count) * 8
         
         # Actualizar estado
+        self._last_pruned_count = pruned_count
         self.tzimtzum_state.pruned_connections += pruned_count
         self.tzimtzum_state.pruning_cycles += 1
         self.tzimtzum_state.memory_saved_bytes += memory_saved
@@ -299,6 +315,10 @@ class HebbianTzimtzumESN(HebbianESN):
         
         self._update_tzimtzum_metrics()
         
+        preserved_ratio = (
+            post_hebbian_total / pre_hebbian_total
+            if pre_hebbian_total > 1e-12 else 1.0
+        )
         stats = {
             'cycle': self.tzimtzum_state.pruning_cycles,
             'pruned_count': pruned_count,
@@ -306,10 +326,7 @@ class HebbianTzimtzumESN(HebbianESN):
             'post_connections': post_count,
             'memory_saved_bytes': memory_saved,
             'compression_ratio': self.tzimtzum_state.compression_ratio,
-            'hebbian_contribution_preserved': float(
-                np.sum(self._hebbian_contribution) / 
-                (np.sum(self._hebbian_contribution) + 1e-10)
-            )
+            'hebbian_contribution_preserved': float(preserved_ratio)
         }
         
         self._pruning_history.append(stats)
@@ -326,8 +343,8 @@ class HebbianTzimtzumESN(HebbianESN):
         
         self.tzimtzum_state.phase = ContractionPhase.RENACIMIENTO
         
-        # Cuántas conexiones regenerar
-        pruned = self.tzimtzum_state.pruned_connections
+        # Cuántas conexiones regenerar (basado en el último ciclo de poda)
+        pruned = self._last_pruned_count or self.tzimtzum_state.pruned_connections
         regrow_count = int(pruned * fraction)
         
         if regrow_count == 0:

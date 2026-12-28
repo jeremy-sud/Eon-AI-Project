@@ -43,6 +43,16 @@
 #define AEON_SPARSITY_FACTOR 4
 #endif
 
+/** Radio espectral objetivo para garantizar la Echo State Property (rho < 1) */
+#ifndef AEON_TARGET_SPECTRAL_RADIUS
+#define AEON_TARGET_SPECTRAL_RADIUS 0.90f
+#endif
+
+/** Límite absoluto seguro de pesos de lectura W_out (en Q8.8: rango [-128, 127]) */
+#ifndef AEON_WEIGHT_MAX
+#define AEON_WEIGHT_MAX 16.0f
+#endif
+
 /** Usar punto fijo en lugar de float (más eficiente en MCU) */
 #ifndef AEON_USE_FIXED_POINT
 #define AEON_USE_FIXED_POINT 1
@@ -147,6 +157,26 @@ int aeon_save(const aeon_core_t *core, const char *filename);
  * @param input Vector de entrada
  */
 void aeon_update(aeon_core_t *core, const aeon_state_t *input);
+
+/**
+ * @brief Actualiza el estado del reservoir con integración leaky:
+ *        x(t) = (1 - alpha) * x(t-1) + alpha * tanh(W_in * u(t) + W * x(t-1))
+ *
+ * @param core Puntero al núcleo
+ * @param input Vector de entrada
+ * @param leak_rate Tasa de fuga alpha en (0, 1]
+ */
+void aeon_update_leaky(aeon_core_t *core, const aeon_state_t *input,
+                       float leak_rate);
+
+/**
+ * @brief Estima el radio espectral rho(W) del reservoir disperso
+ *        mediante iteración de potencias O(k * nnz).
+ *
+ * @param core Puntero al núcleo
+ * @return Radio espectral estimado (>= 0.0f)
+ */
+float aeon_spectral_radius(const aeon_core_t *core);
 
 /**
  * @brief Genera predicción basada en el estado actual
@@ -256,7 +286,7 @@ uint32_t aeon_random(uint32_t *state);
 
 /** Versión de la librería */
 #define AEON_VERSION_MAJOR 1
-#define AEON_VERSION_MINOR 0
+#define AEON_VERSION_MINOR 1
 #define AEON_VERSION ((AEON_VERSION_MAJOR << 8) | AEON_VERSION_MINOR)
 
 #endif /* LIBAEON_H */

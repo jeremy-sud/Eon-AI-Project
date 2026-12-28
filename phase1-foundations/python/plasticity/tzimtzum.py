@@ -209,8 +209,9 @@ class TzimtzumESN(EchoStateNetwork):
         # Historial para análisis
         self._pruning_history: List[Dict] = []
         
-        # Contador de pasos para auto-poda
+        # Contador de pasos para auto-poda y conteo del último ciclo
         self._step_count = 0
+        self._last_pruned_count = 0
         
         # Inicializar métricas
         self._update_state_metrics()
@@ -352,6 +353,7 @@ class TzimtzumESN(EchoStateNetwork):
         memory_saved = (pre_prune_connections - post_prune_connections) * 8  # 8 bytes per float64
         
         # Actualizar estado
+        self._last_pruned_count = int(pruned_count)
         self.tzimtzum_state.pruned_connections += pruned_count
         self.tzimtzum_state.pruning_cycles += 1
         self.tzimtzum_state.memory_saved_bytes += memory_saved
@@ -405,8 +407,8 @@ class TzimtzumESN(EchoStateNetwork):
         
         self.tzimtzum_state.phase = ContractionPhase.RENACIMIENTO
         
-        # Calcular cuántas conexiones regenerar
-        pruned_this_cycle = self.tzimtzum_state.pruned_connections
+        # Calcular cuántas conexiones regenerar (basado en el último ciclo de poda)
+        pruned_this_cycle = self._last_pruned_count or self.tzimtzum_state.pruned_connections
         regrow_count = int(pruned_this_cycle * fraction)
         
         if regrow_count == 0:
@@ -487,14 +489,16 @@ class TzimtzumESN(EchoStateNetwork):
         Además del forward normal, acumula información sobre
         qué conexiones están siendo utilizadas activamente.
         """
+        # Guardar estado pre-sináptico ANTES de actualizar self.state
+        prev_state = self.state.copy()
+
         # Forward normal
         new_state = super()._update_state(input_vector)
         
-        # Actualizar importancia basada en activación
-        # Conexiones usadas por neuronas activas son más importantes
+        # Actualizar importancia causal basada en activación (post x pre)
         activation_importance = np.outer(
-            np.abs(new_state),  # Post-synaptic
-            np.abs(self.state)  # Pre-synaptic
+            np.abs(new_state),  # Post-synaptic x(t)
+            np.abs(prev_state)  # Pre-synaptic  x(t-1)
         )
         
         alpha = 0.95

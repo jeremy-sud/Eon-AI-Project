@@ -22,7 +22,7 @@ endif()
 # Security Check: GENESIS.json Integrity
 # ==========================================
 set(GENESIS_FILE "${CMAKE_SOURCE_DIR}/../../GENESIS.json")
-set(EXPECTED_HASH "bc61c2c907d20db695cf0a59b05f3066c51711d29cac1c5122ed28e9b49b9dda")
+set(EXPECTED_HASH "40e76fb7ed21df27e40f0c2939bd6c76ee9ff52ce89d638fa5c2f0e070d2044d")
 
 if(EXISTS "${GENESIS_FILE}")
     file(SHA256 "${GENESIS_FILE}" CURRENT_HASH)

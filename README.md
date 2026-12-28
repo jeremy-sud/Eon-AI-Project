@@ -100,6 +100,7 @@ Acceda a la documentación completa sobre firmware, actualización over-the-air,
 ```
 Eón Project AI/
 ├── GENESIS.json                    # Momento Cero (inmutable)
+├── AGENTS.md                       # 🆕 Reglas e invariantes matemáticos para agentes IA
 ├── docker-compose.yml              # Full-stack deployment (6 servicios)
 ├── start_demo.sh                   # Script lanzador del stack
 ├── benchmark_full.py               # Benchmark Integral v2.0
@@ -361,8 +362,9 @@ make test
 
 ## 🔬 Resultados
 
-- **ESN Python**: MSE 0.0004 en Mackey-Glass
-- **ESN C**: MSE 0.009 con punto fijo Q8.8
+- **ESN Python**: MSE 0.000362 en Mackey-Glass (0.000181 con Intrinsic Plasticity; 0.000018 con `StreamingESN` U-D RLS)
+- **ESN C (`libAeon`)**: MSE **0.003529** en punto fijo Q8.8 (Padé [5/4] + acumulación Q16.16 + Cholesky *in-place*), igualando a float32 (`0.003804`) en 1.30 KB RAM
+- **Cuantización Simétrica (ACIQ + Cero Exacto)**: **96.1% precisión retenida** en 8-bit (`MSE 0.000376`, 8.1× compresión) y **410× menor MSE** en 4-bit (`0.001687`, 16.1× compresión)
 - **TinyLMv2**: 99.9% accuracy, tokenización word-level con **>50% reducción de memoria** (Trie)
 - **Mente Colectiva**: Protocolo P2P funcional en ESP32 con compresión **17x** (1-Bit)
 - **Consistencia**: "Spirit Hash" único (16 bytes) idéntico en Python, C y JS
@@ -390,7 +392,8 @@ make test
 | Documento | Descripción |
 |-----------|-------------|
 | [WHITEPAPER.md](docs/WHITEPAPER.md) | Paper técnico completo |
-| [MATHEMATICS.md](docs/MATHEMATICS.md) | **🆕** Fundamentos matemáticos formales de Eón |
+| [MATHEMATICS.md](docs/MATHEMATICS.md) | **🆕** Fundamentos matemáticos formales de Eón (v2.5: Arnoldi, GCV, Benettin QR, Padé [5/4], ACIQ) |
+| [AGENTS.md](AGENTS.md) | **🆕** Reglas, invariantes matemáticos y guía de trabajo para agentes IA |
 | [FIRMWARE_OTA.md](docs/FIRMWARE_OTA.md) | **🆕** Guía de firmware, OTA y deployment |
 | [architecture.md](docs/architecture.md) | Arquitectura del sistema |
 | [benchmarks.md](docs/benchmarks.md) | Análisis de energía y rendimiento |
@@ -436,11 +439,11 @@ cd "Eón Project AI/phase1-foundations/python"
 pip install pytest pytest-asyncio
 python -m pytest tests/ -v
 
-# Resultado: 720 tests passing
-# - ESN Core & Foundations: 533 tests (Core ESN, Plasticidad, Cuantización, Anomaly Detector, RNG, etc.)
+# Resultado: 740 tests Python passing (+ suites C, CMake/CTest y Node.js)
+# - ESN Core & Foundations: 551 tests (Core ESN, Arnoldi/GCV/Lyapunov, U-D RLS, Plasticidad, Cuantización, Anomalías, RNG, etc.)
 # - Mente Colectiva (Collective Mind): 63 tests (Conexiones distribuidas, Quantum Sync, Marca de agua neural)
 # - Modelo de Lenguaje (TinyLMv2 & Attention): 54 tests
-# - Web & Dashboard: 70 tests
+# - Web & Dashboard: 72 tests
 ```
 
 ## 🗓️ Roadmap del Proyecto
@@ -467,11 +470,11 @@ El desarrollo de Eón evoluciona desde sus fundamentos hacia el estándar indust
 
 ### 🚀 Nuevas Fases de Ingeniería Matemática (v2.5 – v3.5)
 
-- [ ] **Fase 13 (v2.5): Control Numérico y Estabilidad Dinámica**
-  - [ ] Monitor online de estabilidad: Máximo exponente de Lyapunov y guardián de radio espectral $\rho(W) < 1$ en tiempo real.
-  - [ ] Optimización analítica de Capacidad de Memoria ($MC$) acoplada a la autocorrelación de señal $R_{uu}(\tau)$.
-  - [ ] Recursive Least Squares (RLS) con factor de olvido exponencial $\beta$ y factorización U-D para evitar pérdida de condición positiva.
-  - [ ] Reservoirs ortogonales estrictos mediante transformación de Cayley.
+- [x] **Fase 13 (v2.5): Control Numérico y Estabilidad Dinámica** *(Completada)*
+  - [x] Monitor online de estabilidad: Exponente máximo y espectro de Lyapunov exacto (Benettin QR) + guardián espectral Arnoldi-Krylov y ESP efectiva *leaky*.
+  - [x] Optimización analítica de Capacidad de Memoria ($MC$) insesgada (Cholesky único + Dambre) acoplada a autocorrelación FFT Wiener-Khinchin.
+  - [x] Recursive Least Squares (RLS) con factorización U-D Bierman-Thornton vectorizada, protección anti-windup e integración en `StreamingESN`.
+  - [x] Reservoirs ortogonales estrictos mediante transformación de Cayley, selección Tikhonov GCV-SVD, activación racional Padé [5/4] en C/JS/Arduino y cuantización simétrica ACIQ.
 - [ ] **Fase 14 (v2.6): Aceleración DSP Hardware y Optimización SIMD**
   - [ ] Vectorización CMSIS-DSP para ARM Cortex-M4/M7/M33 (`__SMLAD`, `arm_dot_prod_q15`), reduciendo inferencia a $< 8.4$ µs y $0.00042$ µJ.
   - [ ] Extensiones vectoriales ESP32-S3 (ESP-DSP PIE) con arquitectura asimétrica de doble núcleo.

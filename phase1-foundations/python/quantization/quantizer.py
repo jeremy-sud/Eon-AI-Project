@@ -1,16 +1,25 @@
 """
-Proyecto Eón - Cuantización Extrema
+Proyecto Eón - Cuantización Extrema Simétrica con Preservación de Cero y ESP
 Reduce la precisión de los pesos para demostrar que la inteligencia
 reside en la estructura, no en la precisión numérica.
 
 "Menos es Más" - La mayoría de bits son ruido, no información.
+
+Mejoras matemáticas:
+- Cuantización simétrica con preservación exacta del cero (0 -> 0): evita
+  destruir la dispersión (sparsity) de W_reservoir en 4-bit y 2-bit.
+- Escalado óptimo L1 sobre pesos no nulos para 1-bit (XNOR-Net / TWN):
+  alpha* = argmin_alpha ||W - alpha * sign(W)||_F^2 = mean(|W[W != 0]|).
+- Recalibración espectral post-cuantización para preservar la Echo State
+  Property rho(W_hat) = rho(W).
+- Integración leaky completa (preserva leak_rate del ESN original).
 """
 
 import numpy as np
 from typing import Tuple, Dict
-import sys
-sys.path.append('..')
+
 from esn.esn import EchoStateNetwork, generate_mackey_glass
+from utils.matrix_init import compute_spectral_radius
 
 
 class QuantizedESN:
@@ -18,27 +27,37 @@ class QuantizedESN:
     ESN con pesos cuantizados a precisión reducida.
     
     Soporta:
-    - 8-bit: Rango [-128, 127]
-    - 4-bit: Rango [-8, 7]
-    - Binario (1-bit): Solo {-1, +1}
+    - 8-bit: Rango [-127, 127] (simétrico, 0 exacto)
+    - 4-bit: Rango [-7, 7] (simétrico, 0 exacto)
+    - 2-bit: Rango [-1, 1] (ternario simétrico, 0 exacto)
+    - Binario (1-bit): {-1, 0, +1} con escala óptima L1 sobre elementos no nulos
     """
     
-    def __init__(self, esn: EchoStateNetwork, bits: int = 8):
+    def __init__(
+        self,
+        esn: EchoStateNetwork,
+        bits: int = 8,
+        preserve_spectral_radius: bool = True
+    ):
         """
         Crea una versión cuantizada de una ESN entrenada.
         
         Args:
             esn: ESN entrenada original
             bits: Bits de precisión (8, 4, 2, o 1)
+            preserve_spectral_radius: Recalibra la escala de W_reservoir para
+                mantener el radio espectral exacto tras cuantización (ESP).
         """
         if esn.W_out is None:
             raise ValueError("La ESN debe estar entrenada antes de cuantizar")
             
         self.original_esn = esn
         self.bits = bits
+        self.preserve_spectral_radius = preserve_spectral_radius
         self.n_reservoir = esn.n_reservoir
         self.n_inputs = esn.n_inputs
         self.n_outputs = esn.n_outputs
+        self.leak_rate = getattr(esn, 'leak_rate', 1.0)
         
         # Diccionario para parámetros de cuantización
         self.quant_params: Dict[str, dict] = {}
@@ -47,56 +66,96 @@ class QuantizedESN:
         self.W_in_q = self._quantize(esn.W_in, 'W_in')
         self.W_reservoir_q = self._quantize(esn.W_reservoir, 'W_reservoir')
         self.W_out_q = self._quantize(esn.W_out, 'W_out')
+
+        # Recalibración espectral post-cuantización para preservar ESP
+        if preserve_spectral_radius and np.any(self.W_reservoir_q != 0):
+            orig_rho = compute_spectral_radius(esn.W_reservoir, method='auto')
+            deq_res = self._dequantize(self.W_reservoir_q, 'W_reservoir')
+            quant_rho = compute_spectral_radius(deq_res, method='auto')
+            if orig_rho > 1e-10 and quant_rho > 1e-10:
+                self.quant_params['W_reservoir']['scale'] *= (orig_rho / quant_rho)
+
+        # Caché de matrices decuantizadas para inferencia rápida O(1) overhead
+        self._W_in_f = self._dequantize(self.W_in_q, 'W_in')
+        self._W_res_f = self._dequantize(self.W_reservoir_q, 'W_reservoir')
+        self._W_out_f = self._dequantize(self.W_out_q, 'W_out')
         
         # Estado (mantiene precisión float para operaciones)
         self.state = np.zeros(self.n_reservoir)
         
     def _quantize(self, weights: np.ndarray, name: str) -> np.ndarray:
         """
-        Cuantiza una matriz de pesos y guarda parámetros para decuantización.
+        Cuantiza una matriz de pesos con mapeo simétrico que preserva el cero exacto.
         
         Args:
             weights: Matriz de pesos float
             name: Nombre de la matriz (para guardar params)
             
         Returns:
-            Pesos cuantizados
+            Pesos cuantizados (int8)
         """
         if self.bits == 1:
-            # Cuantización binaria: sign con escalado
-            scale = np.abs(weights).mean()
+            # Escala óptima en norma L2 sobre pesos no nulos: alpha* = mean(|w_i|, w_i != 0)
+            nz = weights[weights != 0]
+            scale = float(np.abs(nz).mean()) if len(nz) > 0 else 1.0
+            if scale < 1e-12:
+                scale = 1.0
             self.quant_params[name] = {'scale': scale, 'offset': 0.0}
             return np.sign(weights).astype(np.int8)
         
-        # Calcular rango según bits
+        # Rango simétrico alrededor de 0 (garantiza que 0.0 -> 0 exacto sin ruido de offset)
         if self.bits == 8:
-            q_min, q_max = -128, 127
+            q_max = 127
             dtype = np.int8
         elif self.bits == 4:
-            q_min, q_max = -8, 7
+            q_max = 7
             dtype = np.int8
         elif self.bits == 2:
-            q_min, q_max = -2, 1
+            q_max = 1
             dtype = np.int8
         else:
             raise ValueError(f"Bits no soportados: {self.bits}")
         
-        # Escalar al rango cuantizado
-        w_min, w_max = weights.min(), weights.max()
+        w_abs_max = float(np.max(np.abs(weights)))
         
-        if w_max - w_min < 1e-10:
+        if w_abs_max < 1e-12:
             self.quant_params[name] = {'scale': 1.0, 'offset': 0.0}
             return np.zeros_like(weights, dtype=dtype)
         
-        scale = (w_max - w_min) / (q_max - q_min)
-        offset = w_min - q_min * scale
+        # Búsqueda MSE-óptima del umbral de recorte c* (Banner et al., ACIQ):
+        # Evita que un único outlier en W_out aplaste el resto de pesos a cero
+        # en cuantización de baja precisión (4-bit y 2-bit).
+        if self.bits <= 4 and weights.size >= 8:
+            abs_w = np.abs(weights)
+            nz_abs = abs_w[abs_w > 0.0]
+            if nz_abs.size >= 8:
+                cand_pcts = np.linspace(80.0, 100.0, 17)
+                candidates = np.unique(np.percentile(nz_abs, cand_pcts))
+                best_scale = w_abs_max / q_max
+                best_mse = float('inf')
+                for clip_val in candidates:
+                    if clip_val <= 1e-12:
+                        continue
+                    sc = float(clip_val) / q_max
+                    q_try = np.clip(np.round(weights / sc), -q_max, q_max)
+                    err = float(np.mean((weights - q_try * sc) ** 2))
+                    if err < best_mse:
+                        best_mse = err
+                        best_scale = sc
+                scale = best_scale
+            else:
+                scale = w_abs_max / q_max
+        else:
+            scale = w_abs_max / q_max
+
+        offset = 0.0
         
         # Guardar parámetros
         self.quant_params[name] = {'scale': scale, 'offset': offset}
         
-        # Cuantizar
-        quantized = np.round((weights - offset) / scale).astype(dtype)
-        quantized = np.clip(quantized, q_min, q_max)
+        # Cuantizar simétricamente en [-q_max, q_max]
+        quantized = np.round(weights / scale)
+        quantized = np.clip(quantized, -q_max, q_max).astype(dtype)
         
         return quantized
     
@@ -110,15 +169,15 @@ class QuantizedESN:
         return weights_q.astype(np.float32) * params['scale'] + params['offset']
     
     def _update_state(self, input_vector: np.ndarray) -> np.ndarray:
-        """Actualiza el estado usando pesos cuantizados."""
-        # Decuantizar para operaciones
-        W_in = self._dequantize(self.W_in_q, 'W_in')
-        W_res = self._dequantize(self.W_reservoir_q, 'W_reservoir')
+        """Actualiza el estado usando pesos cuantizados preservando leak_rate."""
+        input_contribution = np.dot(self._W_in_f, input_vector)
+        reservoir_contribution = np.dot(self._W_res_f, self.state)
         
-        input_contribution = np.dot(W_in, input_vector)
-        reservoir_contribution = np.dot(W_res, self.state)
-        
-        self.state = np.tanh(input_contribution + reservoir_contribution)
+        new_h = np.tanh(input_contribution + reservoir_contribution)
+        if self.leak_rate < 1.0:
+            self.state = (1.0 - self.leak_rate) * self.state + self.leak_rate * new_h
+        else:
+            self.state = new_h
         return self.state
     
     def predict(self, inputs: np.ndarray, reset_state: bool = False) -> np.ndarray:
@@ -131,12 +190,11 @@ class QuantizedESN:
         if reset_state:
             self.state = np.zeros(self.n_reservoir)
             
-        W_out = self._dequantize(self.W_out_q, 'W_out')
         predictions = np.zeros((T, self.n_outputs))
         
         for t in range(T):
             state = self._update_state(inputs[t])
-            predictions[t] = np.dot(state, W_out)
+            predictions[t] = np.dot(state, self._W_out_f)
             
         return predictions
     
@@ -145,26 +203,23 @@ class QuantizedESN:
         self.state = np.zeros(self.n_reservoir)
     
     def get_memory_footprint(self) -> dict:
-        """Calcula uso de memoria del modelo cuantizado."""
+        """Calcula uso de memoria del modelo cuantizado (incluye empaquetamiento de 2-bit)."""
         W_in_bytes = self.W_in_q.nbytes
         W_reservoir_bytes = self.W_reservoir_q.nbytes
         W_out_bytes = self.W_out_q.nbytes
+        total_elements = W_in_bytes + W_reservoir_bytes + W_out_bytes
         
-        # Memoria teórica con empaquetamiento
-        if self.bits == 4:
-            theoretical_bytes = (W_in_bytes + W_reservoir_bytes + W_out_bytes) // 2
-        elif self.bits == 1:
-            theoretical_bytes = (W_in_bytes + W_reservoir_bytes + W_out_bytes) // 8
-        else:
-            theoretical_bytes = W_in_bytes + W_reservoir_bytes + W_out_bytes
+        # Memoria teórica con empaquetamiento exacto + 12 bytes de escalas float32 (3 matrices)
+        packed_weight_bytes = (total_elements * self.bits + 7) // 8
+        theoretical_bytes = packed_weight_bytes + 12
         
         return {
             'W_in': W_in_bytes,
             'W_reservoir': W_reservoir_bytes,
             'W_out': W_out_bytes,
-            'actual_bytes': W_in_bytes + W_reservoir_bytes + W_out_bytes,
+            'actual_bytes': total_elements,
             'theoretical_bytes': theoretical_bytes,
-            'actual_kb': (W_in_bytes + W_reservoir_bytes + W_out_bytes) / 1024,
+            'actual_kb': total_elements / 1024,
             'theoretical_kb': theoretical_bytes / 1024,
             'compression_ratio': (self.original_esn.get_memory_footprint()['total_bytes'] / 
                                  max(1, theoretical_bytes))

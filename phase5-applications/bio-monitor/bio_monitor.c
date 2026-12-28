@@ -18,20 +18,27 @@
 // (Standard medical bounds for Ectopic beats are roughly >20% pre-maturity)
 #define ANOMALY_THRESHOLD_PCT 0.20f
 
-// Helper functions (Basic fixed point conversion)
-// Redefining scale just in case, but using ifndef
-#ifndef AEON_SCALE
-#define AEON_SCALE 256.0f
+static inline aeon_state_t aeon_float_to_state(float f) {
+#if AEON_USE_FIXED_POINT
+  return (aeon_state_t)roundf(f * (float)AEON_SCALE);
+#else
+  return f;
 #endif
+}
 
-int16_t aeon_float_to_fixed(float f) { return (int16_t)(f * AEON_SCALE); }
-float aeon_fixed_to_float(int16_t i) { return (float)i / AEON_SCALE; }
+static inline float aeon_state_to_float(aeon_state_t s) {
+#if AEON_USE_FIXED_POINT
+  return (float)s / (float)AEON_SCALE;
+#else
+  return s;
+#endif
+}
 
 // Global/Static vars for loop continuity
 static aeon_state_t last_input;
 static aeon_state_t last_prediction;
 
-int main() {
+int main(void) {
   aeon_core_t core;
   // Birth with specific seed for reproducibility on device
   aeon_birth(&core, 777);
@@ -48,38 +55,24 @@ int main() {
 
   while (scanf("%f", &rr_in) == 1) {
 
-    // Normalize input (roughly to range [-1, 1] relative to 1000ms usually)
+    // Normalize input (roughly to range [-1, 1] relative to 1000ms)
     float norm_in = (rr_in - 1000.0f) / 500.0f;
-    aeon_state_t input_fixed = aeon_float_to_fixed(norm_in);
+    aeon_state_t input_fixed = aeon_float_to_state(norm_in);
 
     // Calibration Phase
     if (beat_count < CALIBRATION_BEATS) {
       if (beat_count > 0) {
-        inputs[beat_count - 1] =
-            last_input; // Train to predict CURRENT (input_fixed) from PREV
-                        // (last_input)?
-        // Standard ESN training: Input(t) -> Target(t+1)
-        // Here inputs array is 'state input', targets is 'desired output'
-        // We want W_out * state(t) = target(t+1)
-        // So inputs[] should be... wait. aeon_train takes inputs/targets.
-        // It runs state update on inputs[t]. So state(t) is from inputs[t].
-        // Then it trains W_out * state(t) to match targets[t].
-        // So if we want to predict FUTURE, we want inputs[t] = RR_t, targets[t]
-        // = RR_t+1.
-
         inputs[beat_count - 1] = last_input;
         targets[beat_count - 1] = input_fixed;
       }
       last_input = input_fixed;
 
       if (beat_count == CALIBRATION_BEATS - 1) {
-        // Train W_out
-        // We have inputs[0..48] and targets[0..48] (49 samples)
+        // Train W_out with in-place Cholesky Ridge Regression
         aeon_train(&core, inputs, targets, CALIBRATION_BEATS - 1, 5);
         printf("Status: MONITORING ACTIVE\n");
 
         // Initialize prediction for the very next step
-        // Update state with current input (which is the last one seen)
         aeon_update(&core, &input_fixed);
         aeon_state_t pred_out[1];
         aeon_predict(&core, pred_out);
@@ -89,15 +82,19 @@ int main() {
     // Monitor Phase
     else {
       // 1. Compare prediction made at (t-1) with actual (t) [Current rr_in]
-      float predicted_rr_norm = aeon_fixed_to_float(last_prediction);
+      float predicted_rr_norm = aeon_state_to_float(last_prediction);
       float predicted_rr = (predicted_rr_norm * 500.0f) + 1000.0f;
 
-      float deviation = fabs(predicted_rr - rr_in) / predicted_rr;
+      float safe_denom = fabsf(predicted_rr) > 1.0f ? fabsf(predicted_rr) : 1.0f;
+      float deviation = fabsf(predicted_rr - rr_in) / safe_denom;
 
       if (deviation > ANOMALY_THRESHOLD_PCT) {
         printf("ALERT: Arrhythmia Detected! Beat %d | RR: %.0fms | Pred: "
                "%.0fms | Dev: %.1f%%\n",
-               beat_count, rr_in, predicted_rr, deviation * 100);
+               beat_count, rr_in, predicted_rr, deviation * 100.0f);
+      } else {
+        // Adaptación online suave NLMS ante deriva gradual de ritmo basal
+        aeon_online_train_step(&core, &input_fixed, 0.02f);
       }
 
       // 2. Update state with current

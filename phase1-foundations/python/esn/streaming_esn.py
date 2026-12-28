@@ -36,16 +36,18 @@ from typing import Optional, Dict, Tuple
 import os
 
 from esn.esn import EchoStateNetwork
+from learning.ud_rls import UDFactorizedRLS
 
 logger = logging.getLogger(__name__)
 
 class StreamingESN(EchoStateNetwork):
     """
-    ESN con aprendizaje online mediante RLS (Recursive Least Squares).
+    ESN con aprendizaje online mediante RLS con Factorización U-D (Bierman-Thornton).
 
     Añade dos capacidades sobre la ESN estándar:
 
-    1. ``update(x, y)`` — actualiza W_out con una sola muestra en O(n²)
+    1. ``update(x, y)`` — actualiza W_out con una sola muestra en O(n²) manteniendo
+       P = U D U^T estrictamente simétrica y definida positiva de por vida.
     2. ``stream_fit(X, y)`` — procesa un bloque de datos online (sin washout completo)
 
     El factor de olvido `forgetting_factor` (λ) controla la adaptación:
@@ -76,6 +78,7 @@ class StreamingESN(EchoStateNetwork):
         leak_rate: float = 1.0,
         forgetting_factor: float = 1.0,
         rls_init_scale: float = 1.0,
+        use_ud_factorization: bool = True,
         random_state: Optional[int] = None,
     ):
         """
@@ -91,6 +94,7 @@ class StreamingESN(EchoStateNetwork):
             leak_rate: Tasa de integración leaky (1.0 = sin leak)
             forgetting_factor: λ del RLS (1.0 = sin olvido, <1 = concept drift)
             rls_init_scale: Escala de la matriz P inicial (mayor → más peso a datos iniciales)
+            use_ud_factorization: Si True usa factorización U-D Bierman-Thornton (recomendado)
             random_state: Semilla aleatoria
         """
         if not (0.0 < forgetting_factor <= 1.0):
@@ -108,18 +112,48 @@ class StreamingESN(EchoStateNetwork):
         )
         self.forgetting_factor = forgetting_factor
         self.rls_init_scale = rls_init_scale
+        self.use_ud_factorization = use_ud_factorization
 
-        # Matriz de covarianza inversa del RLS (n_reservoir × n_reservoir)
-        self._P: Optional[np.ndarray] = None
+        # Estado RLS (U-D factorizado o matriz P explícita)
+        self._ud_rls: Optional[UDFactorizedRLS] = None
+        self._P_explicit: Optional[np.ndarray] = None
         self._online_updates: int = 0
         self._error_history: list[float] = []
+
+    @property
+    def _P(self) -> Optional[np.ndarray]:
+        """Matriz de covarianza inversa P = U D U^T (retrocompatible)."""
+        if self.use_ud_factorization:
+            if self._ud_rls is None:
+                return None
+            return self._ud_rls.get_reconstructed_p_matrix()
+        return self._P_explicit
+
+    @_P.setter
+    def _P(self, value: Optional[np.ndarray]) -> None:
+        if value is None:
+            self._ud_rls = None
+            self._P_explicit = None
+        else:
+            self._P_explicit = value
 
     # ─── Inicialización del RLS ───────────────────────────────────────────────
 
     def _init_rls(self) -> None:
-        """Inicializa (o reinicializa) la matriz P del RLS."""
-        self._P = np.eye(self.n_reservoir, dtype=np.float64) * self.rls_init_scale
-        logger.debug("StreamingESN: RLS inicializado.")
+        """Inicializa (o reinicializa) el estado RLS (U-D Bierman-Thornton por defecto)."""
+        n_out = self.W_out.shape[1] if self.W_out is not None else self.n_outputs
+        if self.use_ud_factorization:
+            self._ud_rls = UDFactorizedRLS(
+                n_features=self.n_reservoir,
+                n_outputs=n_out,
+                forgetting_factor=self.forgetting_factor,
+                initial_p_diag=self.rls_init_scale,
+            )
+            if self.W_out is not None:
+                self._ud_rls.W_out = self.W_out.T.copy()
+        else:
+            self._P_explicit = np.eye(self.n_reservoir, dtype=np.float64) * self.rls_init_scale
+        logger.debug("StreamingESN: RLS inicializado (UD=%s).", self.use_ud_factorization)
 
     def fit(self, inputs: np.ndarray, outputs: np.ndarray, washout: int = 100) -> "StreamingESN":
         """
@@ -156,7 +190,7 @@ class StreamingESN(EchoStateNetwork):
 
     def update(self, x: np.ndarray, y: np.ndarray) -> float:
         """
-        Actualiza W_out con una sola muestra usando RLS.
+        Actualiza W_out con una sola muestra usando U-D Factorized RLS.
 
         Args:
             x: Vector de entrada (n_inputs,) o (1, n_inputs)
@@ -168,9 +202,6 @@ class StreamingESN(EchoStateNetwork):
         if self.W_out is None:
             self.init_online()
 
-        if self._P is None:
-            self._init_rls()
-
         # Preparar vectores
         x_vec = np.asarray(x, dtype=np.float64).ravel()
         y_vec = np.asarray(y, dtype=np.float64).ravel()
@@ -179,23 +210,29 @@ class StreamingESN(EchoStateNetwork):
         self._update_state(x_vec)
         h = self.state  # (n_reservoir,)
 
-        # Predicción actual
-        y_pred = h @ self.W_out  # (n_outputs,)
-        error = y_vec - y_pred
-        error_sq = float(np.mean(error ** 2))
+        if self.use_ud_factorization:
+            if self._ud_rls is None:
+                self._init_rls()
+            # Sincronizar si W_out fue modificado externamente
+            self._ud_rls.W_out = self.W_out.T
+            _, error = self._ud_rls.update(h, y_vec)
+            self.W_out = self._ud_rls.W_out.T
+            error_sq = float(np.mean(error ** 2))
+        else:
+            if self._P_explicit is None:
+                self._init_rls()
+            y_pred = h @ self.W_out
+            error = y_vec - y_pred
+            error_sq = float(np.mean(error ** 2))
 
-        # RLS update
-        lam = self.forgetting_factor
-        Ph = self._P @ h  # (n_reservoir,)
-        denom = lam + float(h @ Ph)  # escalar
-
-        k = Ph / denom  # ganancia de Kalman (n_reservoir,)
-
-        # Actualizar W_out: columna por columna
-        self.W_out += np.outer(k, error)
-
-        # Actualizar P (fórmula de Sherman-Morrison)
-        self._P = (self._P - np.outer(k, Ph)) / lam
+            lam = self.forgetting_factor
+            Ph = self._P_explicit @ h
+            denom = lam + float(h @ Ph)
+            k = Ph / denom
+            self.W_out += np.outer(k, error)
+            P_next = (self._P_explicit - np.outer(k, Ph)) / lam
+            # Simetrización explícita anti-deriva
+            self._P_explicit = 0.5 * (P_next + P_next.T)
 
         self._online_updates += 1
         self._error_history.append(error_sq)

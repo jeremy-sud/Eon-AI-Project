@@ -34,7 +34,9 @@ try:
         validate_training_data,
         check_numerical_stability,
         ridge_regression,
-        compute_spectral_radius
+        select_optimal_ridge_lambda,
+        compute_spectral_radius,
+        compute_effective_spectral_radius,
     )
     _UTILS_AVAILABLE = True
 except ImportError:
@@ -125,6 +127,7 @@ class EchoStateNetwork:
         
         # Estado del reservoir
         self.state = np.zeros(n_reservoir)
+        self._inference_mode: bool = False
         
         # Matriz de salida (la única que se entrena)
         self.W_out: Optional[np.ndarray] = None
@@ -180,31 +183,39 @@ class EchoStateNetwork:
             
             self.W_reservoir = W
         
-    def _update_state(self, input_vector: np.ndarray) -> np.ndarray:
+    def _update_state(self, input_vector: np.ndarray, training: Optional[bool] = None) -> np.ndarray:
         """
         Actualiza el estado del reservoir dado un input.
         
         Ecuación: state(t+1) = (1-α)*state(t) + α*tanh(W_in*input + W_reservoir*state(t) + noise)
         
-        Donde α = leak_rate (1.0 = sin leak, <1 = memoria adicional)
+        Donde α = leak_rate (1.0 = sin leak, <1 = memoria adicional).
+        En modo inferencia (`training=False` o dentro de `predict()`), el dropout y el
+        ruido de regularización se omiten para obtener predicciones deterministas.
         
         Args:
             input_vector: Vector de entrada
+            training: Si True aplica regularización; si None usa `not self._inference_mode`
             
         Returns:
             Nuevo estado del reservoir
         """
+        is_training = (not getattr(self, '_inference_mode', False)) if training is None else training
         # Proyección del input
         input_contribution = np.dot(self.W_in, input_vector)
         
         # Recurrencia del reservoir
         reservoir_contribution = np.dot(self.W_reservoir, self.state)
         
-        # Ruido para regularización
-        noise_contribution = self.noise * self.rng.standard_normal(self.n_reservoir)
+        # Ruido de regularización (solo en entrenamiento)
+        if is_training and self.noise > 0.0:
+            noise_contribution = self.noise * self.rng.standard_normal(self.n_reservoir)
+            pre_activation = input_contribution + reservoir_contribution + noise_contribution
+        else:
+            pre_activation = input_contribution + reservoir_contribution
         
         # Nuevo estado con no-linealidad tanh
-        new_state = np.tanh(input_contribution + reservoir_contribution + noise_contribution)
+        new_state = np.tanh(pre_activation)
         
         # Leaky integration: mezcla estado anterior con nuevo
         if self.leak_rate < 1.0:
@@ -212,8 +223,8 @@ class EchoStateNetwork:
         else:
             self.state = new_state
             
-        # Aplicar dropout modulado circadianamente si corresponde
-        if self.dropout > 0:
+        # Aplicar dropout modulado circadianamente solo durante entrenamiento
+        if is_training and self.dropout > 0:
             current_dropout = self.dropout
             if self.circadian_clock and _check_circadian():
                 c_state = self.circadian_clock.state()
@@ -223,9 +234,14 @@ class EchoStateNetwork:
                 mask = self.rng.random(self.n_reservoir) >= current_dropout
                 self.state = (self.state * mask) / (1.0 - current_dropout)
         
-        # Aplicar guardián de estabilidad en tiempo real si está activo
+        # Aplicar guardián de estabilidad en tiempo real con Jacobiano exacto si está activo
         if self.stability_guard is not None:
-            is_stable, _ = self.stability_guard.check_state(self.state)
+            is_stable, _ = self.stability_guard.check_state(
+                self.state,
+                W=self.W_reservoir,
+                tanh_activation=new_state,
+                leak_rate=self.leak_rate
+            )
             if not is_stable:
                 self.state = self.stability_guard.stabilize_state(self.state)
                 
@@ -237,6 +253,42 @@ class EchoStateNetwork:
                 raise
         
         return self.state
+
+    def compute_effective_spectral_radius(self) -> float:
+        """
+        Retorna el radio espectral efectivo de la leaky-ESN:
+            rho_eff = rho((1 - alpha) * I + alpha * W_reservoir)
+        """
+        if _UTILS_AVAILABLE:
+            return compute_effective_spectral_radius(
+                self.W_reservoir, leak_rate=self.leak_rate, method='auto', rng=self.rng
+            )
+        W_eff = (1.0 - self.leak_rate) * np.eye(self.n_reservoir) + self.leak_rate * self.W_reservoir
+        return float(np.max(np.abs(np.linalg.eigvals(W_eff))))
+
+    def compute_lyapunov_exponent(
+        self,
+        inputs: np.ndarray,
+        washout: int = 100,
+        n_exponents: int = 1
+    ) -> np.ndarray:
+        """
+        Calcula el Exponente Máximo de Lyapunov (o espectro) mediante el método
+        ortonormal QR de Benettin sobre el Jacobiano exacto del reservoir.
+        """
+        try:
+            from esn.stability_guard import compute_lyapunov_spectrum
+        except ImportError:
+            from .stability_guard import compute_lyapunov_spectrum
+        return compute_lyapunov_spectrum(
+            self.W_in,
+            self.W_reservoir,
+            inputs,
+            leak_rate=self.leak_rate,
+            n_exponents=n_exponents,
+            washout=washout,
+            rng=self.rng
+        )
 
     def enable_stability_guard(
         self,
@@ -263,7 +315,13 @@ class EchoStateNetwork:
         )
         return self
     
-    def fit(self, inputs: np.ndarray, outputs: np.ndarray, washout: int = 100) -> 'EchoStateNetwork':
+    def fit(
+        self,
+        inputs: np.ndarray,
+        outputs: np.ndarray,
+        washout: int = 100,
+        regularization: Optional[float] = 1e-6
+    ) -> 'EchoStateNetwork':
         """
         Entrena SOLO la capa de salida mediante regresión lineal.
         
@@ -344,12 +402,17 @@ class EchoStateNetwork:
         states_train = states[washout:]
         outputs_train = outputs[washout:]
         
-        # Regresión Ridge optimizada (solve en lugar de inv)
+        # Regresión Ridge optimizada (Cholesky SPD + opción GCV automática si regularization is None)
         if _UTILS_AVAILABLE:
-            self.W_out = ridge_regression(states_train, outputs_train, regularization=1e-6)
+            if regularization is None:
+                best_lam, _ = select_optimal_ridge_lambda(states_train, outputs_train)
+                reg_val = best_lam
+            else:
+                reg_val = float(regularization)
+            self.W_out = ridge_regression(states_train, outputs_train, regularization=reg_val)
         else:
             # Fallback: método original
-            reg = 1e-6
+            reg = 1e-6 if regularization is None else float(regularization)
             A = states_train.T @ states_train + reg * np.eye(self.n_reservoir)
             B = states_train.T @ outputs_train
             self.W_out = np.linalg.solve(A, B)
@@ -379,10 +442,14 @@ class EchoStateNetwork:
             self.state = np.zeros(self.n_reservoir)
             
         predictions = np.zeros((T, self.n_outputs))
-        
-        for t in range(T):
-            state = self._update_state(inputs[t])
-            predictions[t] = np.dot(state, self.W_out)
+        prev_mode = getattr(self, '_inference_mode', False)
+        self._inference_mode = True
+        try:
+            for t in range(T):
+                state = self._update_state(inputs[t])
+                predictions[t] = np.dot(state, self.W_out)
+        finally:
+            self._inference_mode = prev_mode
             
         return predictions
     
@@ -405,12 +472,16 @@ class EchoStateNetwork:
             
         predictions = np.zeros((n_steps, self.n_outputs))
         current_input = initial_input.reshape(1, -1) if initial_input.ndim == 1 else initial_input
-        
-        for t in range(n_steps):
-            state = self._update_state(current_input.flatten())
-            output = np.dot(state, self.W_out)
-            predictions[t] = output
-            current_input = output  # Realimentación
+        prev_mode = getattr(self, '_inference_mode', False)
+        self._inference_mode = True
+        try:
+            for t in range(n_steps):
+                state = self._update_state(current_input.flatten())
+                output = np.dot(state, self.W_out)
+                predictions[t] = output
+                current_input = output  # Realimentación
+        finally:
+            self._inference_mode = prev_mode
             
         return predictions
     

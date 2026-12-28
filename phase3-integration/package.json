@@ -1,11 +1,10 @@
 {
   "name": "eon-js",
-  "version": "1.0.0",
+  "version": "2.5.0",
   "description": "Ultra-lightweight Echo State Network for the Browser and Node.js",
   "main": "aeon.js",
-  "type": "module",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "node test_aeon.js",
     "demo": "python3 -m http.server 8888 -d demos"
   },
   "keywords": [
@@ -16,7 +15,7 @@
     "edge-ai"
   ],
   "author": "Jeremy Sud",
-  "license": "MIT",
+  "license": "AGPL-3.0-or-later",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/jeremy-sud/Eon-AI-Project.git"

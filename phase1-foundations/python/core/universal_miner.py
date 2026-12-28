@@ -29,6 +29,12 @@ import logging
 # Configure module logger
 logger = logging.getLogger(__name__)
 
+try:
+    from utils.matrix_init import compute_spectral_radius, spectral_radius_upper_bound
+    _MATRIX_UTILS_AVAILABLE = True
+except ImportError:
+    _MATRIX_UTILS_AVAILABLE = False
+
 
 class ResonanceType(Enum):
     """Tipos de resonancia que buscamos en el espacio latente."""
@@ -179,46 +185,63 @@ class UniversalMiner:
         resonance = np.max(np.abs(eigenvalues))
         return resonance, eigenvalues
     
-    def _fast_spectral_radius(self, matrix: np.ndarray, max_iter: int = 20, tol: float = 1e-4) -> float:
+    def _fast_spectral_radius(
+        self,
+        matrix: np.ndarray,
+        max_iter: int = 8,
+        tol: float = 1e-4,
+        v0: Optional[np.ndarray] = None
+    ) -> float:
         """
-        Estimación rápida del radio espectral usando Power Iteration O(k * n^2).
+        Estimación rápida del radio espectral usando estimador geométrico de
+        Gelfand O(k * n²) (o proyección Arnoldi-Krylov para matrices >= 100).
         
-        Mucho más rápido que calcular todos los autovalores para matrices grandes.
-        Complejidad: O(k * n^2) vs O(n^3) para descomposición espectral completa.
+        A diferencia del Power Iteration real clásico, el promedio geométrico
+        exp(mean(log(||W v_k||))) evita oscilaciones espurias ante pares de
+        eigenvalores dominantes complejos conjugados.
         
         Args:
             matrix: Matriz del reservorio
-            max_iter: Máximo de iteraciones
+            max_iter: Máximo de iteraciones / dimensión Krylov
             tol: Tolerancia de convergencia
+            v0: Vector unitario inicial opcional (evita recrear RNG en bucles)
             
         Returns:
             Estimación rigurosa del radio espectral
         """
         n = matrix.shape[0]
-        rng = np.random.default_rng(42)
-        v = rng.standard_normal(n)
-        norm = np.linalg.norm(v)
-        if norm < 1e-12:
-            return 0.0
-        v = v / norm
-        
-        eigenvalue_estimate = 0.0
-        
-        for _ in range(max_iter):
-            w = matrix @ v
-            norm = np.linalg.norm(w)
-            
+        if _MATRIX_UTILS_AVAILABLE and n >= 100:
+            from utils.matrix_init import _arnoldi_spectral_radius
+            return _arnoldi_spectral_radius(
+                matrix, krylov_dim=min(n, max(8, max_iter)),
+                tol=tol, max_restarts=1,
+                rng=np.random.default_rng(42)
+            )
+
+        if v0 is None:
+            v = np.random.default_rng(42).standard_normal(n)
+            norm = float(np.linalg.norm(v))
             if norm < 1e-12:
                 return 0.0
-            
+            v /= norm
+        else:
+            v = v0
+
+        warmup = min(3, max_iter // 2)
+        log_sum = 0.0
+        counted = 0
+        norm = 0.0
+        for it in range(max_iter):
+            w = matrix @ v
+            norm = float(np.linalg.norm(w))
+            if norm < 1e-12:
+                return 0.0
             v = w / norm
-            
-            if abs(norm - eigenvalue_estimate) < tol:
-                return norm
-            
-            eigenvalue_estimate = norm
-        
-        return eigenvalue_estimate
+            if it >= warmup:
+                log_sum += np.log(norm)
+                counted += 1
+
+        return float(np.exp(log_sum / counted)) if counted > 0 else norm
     
     def _check_golden_ratio(self, eigenvalues: np.ndarray) -> float:
         """Verifica presencia del ratio áureo en el espectro."""
@@ -278,11 +301,13 @@ class UniversalMiner:
         min_res, max_res = self.target_resonance
         target_center = (min_res + max_res) / 2
         
-        # Filtro rápido de 2 etapas con Power Iteration para reservorios medianos/grandes
+        # Filtro rápido de 2 etapas para reservorios medianos/grandes
         use_fast_filter = self.reservoir_size >= 40 and self.resonance_type == ResonanceType.EDGE_OF_CHAOS
         filter_margin = max(0.40, (max_res - min_res) * 1.5)
         filter_min = min_res - filter_margin
         filter_max = max_res + filter_margin
+        v0_filter = np.random.default_rng(42).standard_normal(self.reservoir_size)
+        v0_filter /= max(float(np.linalg.norm(v0_filter)), 1e-12)
         
         best_seed = None
         best_resonance = float('inf')
@@ -292,9 +317,9 @@ class UniversalMiner:
             # 1. Muestreo del Caos - revelar la matriz
             matrix = self.chaos_sample(seed)
             
-            # Etapa 1: Filtro rápido O(k * n^2) para descartar matrices con radio espectral lejano
+            # Etapa 1: Filtro rápido O(k * n^2) para descartar radios lejanos
             if use_fast_filter:
-                fast_est = self._fast_spectral_radius(matrix, max_iter=8)
+                fast_est = self._fast_spectral_radius(matrix, max_iter=8, v0=v0_filter)
                 est_dist = abs(fast_est - target_center)
                 if (fast_est < filter_min or fast_est > filter_max) and est_dist > best_distance:
                     if callback:
